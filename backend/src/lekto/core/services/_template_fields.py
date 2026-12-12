@@ -291,6 +291,37 @@ async def related_by_type(
     return grouped
 
 
+async def other_documents(
+    uow: UnitOfWork,
+    document: Document,
+    wanted: Iterable[Reads],
+    definitions: Mapping[FieldId, FieldDefinition],
+) -> dict[str, TemplateValue]:
+    """What templates that read `wanted` see of other documents than `document`: the one
+    before it in its series (`series.previous`), the related ones by their type
+    (`related.<type>`, `related_list.<type>`); those only that every reader of `document` may
+    read."""
+    wanted = list(wanted)
+    if not any(item.others for item in wanted):
+        return {}
+    seen = _Seen(uow, list(definitions.values()))
+    await seen.load()
+    values: dict[str, TemplateValue] = {}
+    if any(item.series for item in wanted):
+        previous = await previous_in_series(uow, document)
+        if previous is not None and seen.counts(previous, document):
+            values[SERIES] = {PREVIOUS: await seen.values(previous)}
+    if any(item.types for item in wanted):
+        keys = type_keys({id: kind.name for id, kind in seen.types.items()})
+        grouped = await related_by_type(uow, document, seen, keys)
+        if grouped:
+            values[RELATED] = {key: await seen.values(items[0]) for key, items in grouped.items()}
+            values[RELATED_LIST] = {
+                key: [await seen.values(item) for item in items] for key, items in grouped.items()
+            }
+    return values
+
+
 async def computed_for(
     uow: UnitOfWork,
     templates: TemplateRenderer,
@@ -308,25 +339,7 @@ async def computed_for(
         return None
     read = reading(templates, applying)
     values = await document_values(uow, document, document.document_type_id, definitions.values())
-    wanted = [read[item.id] for item in applying]
-    if any(item.others for item in wanted):
-        seen = _Seen(uow, list(definitions.values()))
-        await seen.load()
-        if any(item.series for item in wanted):
-            previous = await previous_in_series(uow, document)
-            if previous is not None and seen.counts(previous, document):
-                values[SERIES] = {PREVIOUS: await seen.values(previous)}
-        if any(item.types for item in wanted):
-            keys = type_keys({id: kind.name for id, kind in seen.types.items()})
-            grouped = await related_by_type(uow, document, seen, keys)
-            if grouped:
-                values[RELATED] = {
-                    key: await seen.values(items[0]) for key, items in grouped.items()
-                }
-                values[RELATED_LIST] = {
-                    key: [await seen.values(item) for item in items]
-                    for key, items in grouped.items()
-                }
+    values |= await other_documents(uow, document, read.values(), definitions)
     return compute(
         list(definitions.values()),
         read,

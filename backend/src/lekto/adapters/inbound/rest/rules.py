@@ -347,7 +347,8 @@ async def get_application(id: UUID, user: CurrentUser, context: Context) -> Rule
     "/preview",
     summary="Check a template and render it with a document",
     description=(
-        "For the editors of rules and title patterns: whether a template is valid and which "
+        "For the editors of rules, title patterns and template fields: whether a template is "
+        "valid and which "
         "values it uses, and, with a document the caller may read, what it gives for it as "
         "the document is now (or which missing value stops it). Nothing is stored. A "
         "template the caller may not save is shown as such (`error`), not refused."
@@ -368,6 +369,8 @@ async def preview_template(
         ),
         webhook=body.purpose == "webhook",
         field=None if body.field_id is None else FieldId(body.field_id),
+        template_field=body.purpose == "field",
+        data_type=body.data_type,
     )
     return TemplatePreviewOut(
         used=list(preview.used),

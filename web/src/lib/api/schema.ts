@@ -824,14 +824,14 @@ export interface paths {
 		post?: never;
 		/**
 		 * Delete a field definition
-		 * @description Admins only. Only while no document has a value for it (409).
+		 * @description Admins only. Only while no document has a value for it (409), and no template field reads it (409); a field computed from a template goes with its values.
 		 */
 		delete: operations['delete_field_api_v1_fields__id__delete'];
 		options?: never;
 		head?: never;
 		/**
 		 * Change a field definition
-		 * @description Admins only. Name, description, choices, scope and position; the data type stays. Values documents use are never changed: removing a used choice or narrowing the scope past documents with values is a conflict (409).
+		 * @description Admins only. Name, description, choices, scope, who sets it (with its template) and position; the data type stays. Values documents use are never changed: removing a used choice or narrowing the scope past documents with values is a conflict (409). A field computed from a template is computed anew on the documents (`template`).
 		 */
 		patch: operations['change_field_api_v1_fields__id__patch'];
 		trace?: never;
@@ -850,6 +850,46 @@ export interface paths {
 		get: operations['field_values_api_v1_fields__id__values_get'];
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/fields/{id}/recompute': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Compute a template field anew
+		 * @description Admins only. A job computes the field from its template on every document it applies to; no rule runs, a changed value sends `document.updated`. Lekto does this itself when what a template reads changes. 422 for a field not computed from a template.
+		 */
+		post: operations['recompute_field_api_v1_fields__id__recompute_post'];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	'/api/v1/fields/{id}/switch-preview': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * What computing a field from a template would change
+		 * @description Admins only. Before switching a field to a template, or changing its template: of the documents with a value, how many would change, become empty or had their value from a person. Nothing is stored. 422 for a template the field cannot have (as `PATCH` checks it).
+		 */
+		post: operations['preview_field_switch_api_v1_fields__id__switch_preview_post'];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -1316,7 +1356,7 @@ export interface paths {
 		put?: never;
 		/**
 		 * Check a template and render it with a document
-		 * @description For the editors of rules and title patterns: whether a template is valid and which values it uses, and, with a document the caller may read, what it gives for it as the document is now (or which missing value stops it). Nothing is stored. A template the caller may not save is shown as such (`error`), not refused.
+		 * @description For the editors of rules, title patterns and template fields: whether a template is valid and which values it uses, and, with a document the caller may read, what it gives for it as the document is now (or which missing value stops it). Nothing is stored. A template the caller may not save is shown as such (`error`), not refused.
 		 */
 		post: operations['preview_template_api_v1_templates_preview_post'];
 		delete?: never;
@@ -4195,11 +4235,12 @@ export interface components {
 		/**
 		 * Assignment
 		 * @description Who sets a value: Lekto's classification (`auto`: the signals propose it, the model is
-		 *     asked for it) or only a person or a rule (`manual`: values no document shows, such as the
-		 *     number stamped on the paper copy).
+		 *     asked for it), only a person or a rule (`manual`: values no document shows, such as the
+		 *     number stamped on the paper copy), or, for fields only, nobody: Lekto computes it from the
+		 *     field's template (`template`, `domain.template_fields`).
 		 * @enum {string}
 		 */
-		Assignment: 'auto' | 'manual';
+		Assignment: 'auto' | 'manual' | 'template';
 		/** AuthorizationUrl */
 		AuthorizationUrl: {
 			/**
@@ -6767,10 +6808,12 @@ export interface components {
 			/** Description */
 			description?: string | null;
 			/**
-			 * @description `auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it).
+			 * @description `auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it); `template`: Lekto computes it from `template` whenever what it reads changes, and nothing else sets it (a required one computed empty keeps a new document open).
 			 * @default auto
 			 */
 			assignment: components['schemas']['Assignment'];
+			/** Template */
+			template?: string | null;
 			/**
 			 * Position
 			 * @description Where the field stands among the fields: smaller first, the same by name.
@@ -6804,7 +6847,7 @@ export interface components {
 			name: string;
 			/**
 			 * Key
-			 * @description The field in templates of rules and title patterns: `field.<key>`, from the name (lower case, umlauts as ae/oe/ue, anything else `_`)
+			 * @description The field in templates of rules, title patterns and template fields: `field.<key>`, from the name (lower case, umlauts as ae/oe/ue, anything else `_`)
 			 */
 			key: string;
 			data_type: components['schemas']['FieldType'];
@@ -6824,8 +6867,13 @@ export interface components {
 			required_document_type_ids: string[];
 			/** Description */
 			description: string | null;
-			/** @description `auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it). */
+			/** @description `auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it); `template`: Lekto computes it from `template` whenever what it reads changes, and nothing else sets it (a required one computed empty keeps a new document open). */
 			assignment: components['schemas']['Assignment'];
+			/**
+			 * Template
+			 * @description What Lekto computes it from; null unless `template`.
+			 */
+			template?: string | null;
 			/**
 			 * Position
 			 * @description Where the field stands among the fields: smaller first, the same by name.
@@ -6874,10 +6922,23 @@ export interface components {
 			required_document_type_ids?: string[] | null;
 			/** Description */
 			description?: string | null;
-			/** @description `auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it). */
+			/** @description `auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it); `template`: Lekto computes it from `template` whenever what it reads changes, and nothing else sets it (a required one computed empty keeps a new document open). Switched to `template` (409 while a rule sets the field), or with a new template or scope, a job computes it anew on every document it applies to; switched back, the values stay. */
 			assignment?: components['schemas']['Assignment'] | null;
+			/**
+			 * Template
+			 * @description Left out: as it is; for a field computed from a template.
+			 */
+			template?: string | null;
 			/** Position */
 			position?: number | null;
+		};
+		/** FieldRecomputeOut */
+		FieldRecomputeOut: {
+			/**
+			 * Documents
+			 * @description How many documents the field applies to: the job's.
+			 */
+			documents: number;
 		};
 		/** FieldSumOut */
 		FieldSumOut: {
@@ -6902,6 +6963,58 @@ export interface components {
 			 * @description Documents with a value.
 			 */
 			documents: number;
+		};
+		/**
+		 * FieldSwitchIn
+		 * @example {
+		 *       "template": "{{ document_date | shift: '14 days' }}"
+		 *     }
+		 */
+		FieldSwitchIn: {
+			/**
+			 * Template
+			 * @description With `assignment` `template`: what Lekto computes the value from, a template as a rule's (`SetFieldAction.value`) that also sees `series.previous`, the document before in its series, and `related.<type>` (the newest related document of the type whose key is `<type>`) and `related_list.<type>` (all of them); each as a template sees the document itself, without facts. Checked when saved: unknown values (422) and template fields that read each other in a cycle (422).
+			 * @example {{ document_date | shift: '14 days' }}
+			 */
+			template: string;
+		};
+		/**
+		 * FieldSwitchOut
+		 * @description What computing the field from `template` would do to the values it has.
+		 * @example {
+		 *       "by_person": 3,
+		 *       "changed": 41,
+		 *       "checked": 312,
+		 *       "documents": 312,
+		 *       "emptied": 7
+		 *     }
+		 */
+		FieldSwitchOut: {
+			/**
+			 * Documents
+			 * @description The documents with a value for the field.
+			 */
+			documents: number;
+			/**
+			 * Checked
+			 * @description How many of them were computed: at most 2000; the counts below are of these.
+			 */
+			checked: number;
+			/**
+			 * Changed
+			 * @description Their value would change.
+			 */
+			changed: number;
+			/**
+			 * Emptied
+			 * @description Their value would go: the template misses a value, fails or writes what the field cannot read.
+			 */
+			emptied: number;
+			/**
+			 * By Person
+			 * @description Their value was set or corrected by a person.
+			 */
+			by_person: number;
 		};
 		/**
 		 * FieldType
@@ -11688,6 +11801,8 @@ export interface components {
 			| 'field_used_by_patterns'
 			| 'field_used_by_rules'
 			| 'field_used_by_webhooks'
+			| 'field_used_by_template_fields'
+			| 'type_used_by_template_fields'
 			| 'field_key_taken'
 			| 'identifier_of_person'
 			| 'identifier_of_contact'
@@ -11904,6 +12019,14 @@ export interface components {
 			| 'field_is_global'
 			| 'field_only_this_type'
 			| 'field_not_for_type'
+			| 'field_is_template'
+			| 'field_set_by_rules'
+			| 'template_field_needs_template'
+			| 'template_only_for_template_fields'
+			| 'template_fields_only'
+			| 'template_fields_cycle'
+			| 'template_field_missing'
+			| 'template_field_failed'
 			| 'not_a_url'
 			| 'url_not_http'
 			| 'receipt_in_future'
@@ -13833,11 +13956,11 @@ export interface components {
 			document_id?: string | null;
 			/**
 			 * Purpose
-			 * @description `webhook`: the template of a webhook's body. It sees `event` (here a `webhook.test`), `document_id`, `lane` and `link` too, is rendered as it is (whitespace kept) and must make JSON.
+			 * @description `webhook`: the template of a webhook's body. It sees `event` (here a `webhook.test`), `document_id`, `lane` and `link` too, is rendered as it is (whitespace kept) and must make JSON. `field`: the template of a template field (`FieldOut.template`): it sees `series.previous`, `related.<type>` and `related_list.<type>` too, as the field would (only documents every reader of the document may read), and no `steps`.
 			 * @default rule
 			 * @enum {string}
 			 */
-			purpose: 'rule' | 'webhook';
+			purpose: 'rule' | 'webhook' | 'field';
 			/**
 			 * Document Type Id
 			 * @description The type whose fields the template may use (a title pattern's); else the document's type, else every field.
@@ -13845,9 +13968,11 @@ export interface components {
 			document_type_id?: string | null;
 			/**
 			 * Field Id
-			 * @description The field a rule's action sets with the template: what it renders is read as the field's type has it (`read`, `unreadable`); also without a document if the template uses no value.
+			 * @description The field a rule's action sets with the template, or the template field whose template it is: what it renders is read as the field's type has it (`read`, `unreadable`); also without a document if the template uses no value.
 			 */
 			field_id?: string | null;
+			/** @description With `purpose` `field` and no `field_id` (a field not saved yet): the data type what it renders is read as. */
+			data_type?: components['schemas']['FieldType'] | null;
 		};
 		/** TemplatePreviewOut */
 		TemplatePreviewOut: {
@@ -21814,6 +21939,241 @@ export interface operations {
 					 *       "title": "Not Found",
 					 *       "status": 404,
 					 *       "detail": "document 01999d5e-8a7f-7c1e-b6a3-2f4d5e6f7a8b not found"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Unprocessable Content */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Unprocessable Content",
+					 *       "status": 422,
+					 *       "detail": "from_node: Input should be 'ocr', 'parse', ..."
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Internal Server Error */
+			500: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Internal Server Error",
+					 *       "status": 500,
+					 *       "detail": "an unexpected error occurred"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+		};
+	};
+	recompute_field_api_v1_fields__id__recompute_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['FieldRecomputeOut'];
+				};
+			};
+			/** @description Unauthorized */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Unauthorized",
+					 *       "status": 401,
+					 *       "detail": "authentication is required"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Forbidden",
+					 *       "status": 403,
+					 *       "detail": "only editors and admins control the processing of this document"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Not Found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Not Found",
+					 *       "status": 404,
+					 *       "detail": "document 01999d5e-8a7f-7c1e-b6a3-2f4d5e6f7a8b not found"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Unprocessable Content */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Unprocessable Content",
+					 *       "status": 422,
+					 *       "detail": "from_node: Input should be 'ocr', 'parse', ..."
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Internal Server Error */
+			500: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Internal Server Error",
+					 *       "status": 500,
+					 *       "detail": "an unexpected error occurred"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+		};
+	};
+	preview_field_switch_api_v1_fields__id__switch_preview_post: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				'application/json': components['schemas']['FieldSwitchIn'];
+			};
+		};
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['FieldSwitchOut'];
+				};
+			};
+			/** @description Unauthorized */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Unauthorized",
+					 *       "status": 401,
+					 *       "detail": "authentication is required"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Forbidden",
+					 *       "status": 403,
+					 *       "detail": "only editors and admins control the processing of this document"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Not Found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Not Found",
+					 *       "status": 404,
+					 *       "detail": "document 01999d5e-8a7f-7c1e-b6a3-2f4d5e6f7a8b not found"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Content Too Large */
+			413: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Content Too Large",
+					 *       "status": 413,
+					 *       "detail": "the request body is larger than 1048576 bytes"
 					 *     }
 					 */
 					'application/problem+json': components['schemas']['Problem'];

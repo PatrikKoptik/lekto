@@ -47,6 +47,7 @@ from lekto.core.services.search import SearchService
 from lekto.core.services.spaces import SpaceService
 from lekto.core.services.stream import StreamService
 from lekto.core.services.tasks.service import TaskService
+from lekto.core.services.template_fields import TemplateFieldsService
 from lekto.core.services.trash import TrashService
 from lekto.core.services.updates import UpdateService
 from lekto.core.services.users import UserService
@@ -102,6 +103,7 @@ class ApiContext:
     updates: UpdateService
     configuration: ConfigurationService
     automation: AutomationService
+    template_fields: TemplateFieldsService
     event_bus: EventBus
     wakeup: Wakeup
     # Opaque references to values (an IBAN, an invoice number) in addresses.

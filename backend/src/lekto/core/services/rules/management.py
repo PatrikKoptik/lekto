@@ -27,7 +27,14 @@ from lekto.core.domain.errors import (
     SpaceWriteDeniedError,
     ValidationError,
 )
-from lekto.core.domain.fields import FieldDefinition, FieldValue, Writing, read_written
+from lekto.core.domain.fields import (
+    MAX_FIELD_TEMPLATE,
+    FieldDefinition,
+    FieldType,
+    FieldValue,
+    Writing,
+    read_written,
+)
 from lekto.core.domain.ids import (
     DocumentId,
     DocumentTypeId,
@@ -55,6 +62,7 @@ from lekto.core.domain.rules import (
     check_fields,
     is_template,
 )
+from lekto.core.domain.template_fields import reads, type_keys, unknown_reads
 from lekto.core.domain.templates import (
     FIELD,
     NAMES,
@@ -83,6 +91,7 @@ from lekto.core.services._access import (
     readable_document,
 )
 from lekto.core.services._tags import tag_tree
+from lekto.core.services._template_fields import other_documents
 from lekto.core.services._templates import document_values, event_values, webhook_values
 from lekto.core.services.objects import load_codes
 
@@ -226,6 +235,8 @@ class RuleService:
         document_type: DocumentTypeId | None = None,
         webhook: bool = False,
         field: FieldId | None = None,
+        template_field: bool = False,
+        data_type: FieldType | None = None,
     ) -> TemplatePreview:
         """`template` checked (syntax, values; the fields of `document_type`, or of the
         document's type, else all) and rendered with a document the caller may read, as it
@@ -236,8 +247,12 @@ class RuleService:
 
         `webhook`: the template of a webhook's body (`webhooks.BodyFormat.TEMPLATE`): it sees
         `event` (here a `webhook.test`), `document_id`, `lane` and `link` too, is rendered as
-        it is and must make JSON."""
-        limit = MAX_BODY_TEMPLATE if webhook else MAX_TEXT
+        it is and must make JSON.
+
+        `template_field`: the template of a template field (`field`, or one not saved yet of
+        `data_type`): it sees what a template field sees of other documents
+        (`_template_fields.other_documents`) and no `steps`."""
+        limit = MAX_BODY_TEMPLATE if webhook else MAX_FIELD_TEMPLATE if template_field else MAX_TEXT
         if len(template) > limit:
             return TemplatePreview(error=f"the template has more than {limit} characters")
         # Read before the transaction; used only for a document the actor may read.
@@ -253,13 +268,23 @@ class RuleService:
             fields = await uow.fields.list_all()
             applying = [item for item in fields if kind is None or item.applies_to(kind)]
             target = None if field is None or webhook else await uow.fields.get(field)
+            if target is None and template_field and data_type is not None:
+                target = FieldDefinition.create(
+                    name="preview", data_type=data_type, now=self._clock.now()
+                )
             if found is None:
                 values = None
             elif webhook:
                 values = await webhook_values(uow, found, self._links, codes)
             else:
                 values = await document_values(uow, found, kind, applying, codes)
-        written = None if values is None else self._written(values)
+            written = None if values is None else self._written(values)
+            type_names = {item.id: item.name for item in await uow.document_types.list_all()}
+            if values is not None and found is not None and template_field:
+                definitions = {item.id: item for item in fields}
+                values |= await other_documents(
+                    uow, found, [reads(template, self._paths(template))], definitions
+                )
         try:
             used = self._templates.check(template)
         except ValidationError as invalid:
@@ -268,7 +293,12 @@ class RuleService:
         # A rule's template may write what a step before it asks for; the preview knows no
         # answer, so such a value is missing here.
         names = WEBHOOK_NAMES if webhook else (*NAMES, STEPS)
-        unknown = unknown_values(used, {item.key for item in applying}, names)
+        keys = {item.key for item in applying}
+        unknown = (
+            unknown_reads(used, keys, set(type_keys(type_names).values()))
+            if template_field
+            else unknown_values(used, keys, names)
+        )
         if unknown:
             reason = because(ReasonCode.TEMPLATE_UNKNOWN_VALUE, value=unknown[0])
             return TemplatePreview(
@@ -303,6 +333,13 @@ class RuleService:
             read=read,
             unreadable=read is None,
         )
+
+    def _paths(self, template: str) -> frozenset[str]:
+        """The values `template` uses; none if it is no template (the check says so later)."""
+        try:
+            return self._templates.check(template)
+        except ValidationError:
+            return frozenset()
 
     def _written(self, values: Mapping[str, TemplateValue]) -> dict[str, str]:
         """Each of a document's values as a template writes it."""
