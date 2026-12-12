@@ -164,6 +164,53 @@ class TemplateRendererContract:
         with pytest.raises(ValidationError, match="invalid template"):
             template_renderer.render(template, VALUES)
 
+    def test_shift_and_end_of_reckon_with_days(self, template_renderer: TemplateRenderer) -> None:
+        """`shift` and `end_of` (`domain.dates`) on a date, on a day as text, after each other;
+        a missing date stays missing."""
+        render = template_renderer.render
+        assert render("{{ document_date | shift: '14 days' }}", VALUES) == "2026-04-14"
+        assert render("{{ document_date | shift: '-3 months' }}", VALUES) == "2025-12-31"
+        assert render("{{ '2026-01-31' | shift: '1 month' }}", VALUES) == "2026-02-28"
+        assert (
+            render("{{ document_date | shift: '+10 years' | end_of: 'year' }}", VALUES)
+            == "2036-12-31"
+        )
+        assert render("{{ document_date | end_of: 'quarter' }}", VALUES) == "2026-03-31"
+        assert render("{{ field.faellig | shift: '1 day' | default: '-' }}", VALUES) == "-"
+        with pytest.raises(MissingValueError) as missing:
+            render("{{ field.faellig | shift: '1 day' }}", VALUES)
+        assert missing.value.path == "field.faellig"
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "{{ document_date | shift: '14 tage' }}",
+            "{{ document_date | shift }}",
+            "{% if x %}{{ document_date | end_of: 'week' }}{% endif %}",
+            "{% assign d = document_date | shift: 'soon' %}{{ d }}",
+        ],
+    )
+    def test_a_literal_argument_shift_or_end_of_cannot_take_is_refused(
+        self, template_renderer: TemplateRenderer, template: str
+    ) -> None:
+        with pytest.raises(ValidationError, match="invalid template"):
+            template_renderer.check(template)
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "{{ contact | shift: '1 day' }}",
+            "{{ document_date | shift: contact }}",
+            "{{ document_date | shift: '9000 years' }}",
+        ],
+    )
+    def test_shift_fails_on_a_value(
+        self, template_renderer: TemplateRenderer, template: str
+    ) -> None:
+        template_renderer.check(template)
+        with pytest.raises(ValidationError, match="invalid template"):
+            template_renderer.render(template, VALUES)
+
     def test_loops_and_output_are_bounded(self, template_renderer: TemplateRenderer) -> None:
         with pytest.raises(ValidationError):
             template_renderer.render("{% for i in (1..1000000) %}x{% endfor %}", VALUES)
