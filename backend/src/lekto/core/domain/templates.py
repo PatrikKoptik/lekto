@@ -125,7 +125,11 @@ def template_values(
         uploaded_by=uploaded_by,
         channel=document.channel.value,
         pages=document.page_count,
-        field={definition.key: _field(value) for definition, value in fields if value is not None},
+        field={
+            definition.key: field_template_value(value)
+            for definition, value in fields
+            if value is not None
+        },
         **facts_values(kept_facts, codes),
     )
     return {name: value for name in NAMES if (value := getattr(given, name)) is not None}
@@ -174,7 +178,8 @@ def facts_values(
     return {"facts": facts or None, "fact_list": listed or None}
 
 
-def _field(value: FieldValue) -> TemplateValue:
+def field_template_value(value: FieldValue) -> TemplateValue:
+    """A field's value as a template sees it."""
     return value.value if isinstance(value, Url) else value
 
 

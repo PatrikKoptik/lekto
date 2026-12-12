@@ -1,0 +1,267 @@
+"""Fields Lekto computes from a template (`assignment: template`): what a template reads, the
+order in which the template fields of a document are computed, the cycles a template must not
+close, and the computing itself (`.knowledge/plans/template-fields.md`).
+
+A template field's template sees what a rule's template sees (`templates.NAMES`, without
+`steps`), and of other documents: `series.previous`, the document before in the document's
+series, and `related.<type>`, the newest related document of the type whose key is `<type>`
+(`template_key` of its name), `related_list.<type>` all of them, the newest first. Each of those
+as `template_values` show a document, without its facts. Which other documents count is the
+services' (who reads them).
+
+Template fields may read each other: those of one document are computed in the order of what
+they read (`computing_order`). A template field that reads itself, through other fields or
+through related documents, is a cycle (`cycle`); one that reads its own field on
+`series.previous` (a running sum) is none: the document before is another one."""
+
+import re
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+
+from lekto.core.domain.errors import MissingValueError, ValidationError
+from lekto.core.domain.fields import (
+    FieldDefinition,
+    FieldValue,
+    Writing,
+    field_order,
+    read_written,
+    template_key,
+)
+from lekto.core.domain.ids import DocumentTypeId, FieldId
+from lekto.core.domain.reasons import Reason, ReasonCode, because
+from lekto.core.domain.templates import (
+    FIELD,
+    NAMES,
+    Render,
+    TemplateValue,
+    field_template_value,
+    unknown_values,
+)
+
+SERIES = "series"
+PREVIOUS = "previous"
+RELATED = "related"
+RELATED_LIST = "related_list"
+TEMPLATE_FIELD_NAMES = (*NAMES, SERIES, RELATED, RELATED_LIST)
+"""What a template field's template sees."""
+
+_KEY = re.compile(r"(?<!\w)(?<!previous\.)field(?:\.(?P<key>\w+)|\[(['\"])(?P<quoted>\w+)\2\])")
+"""A field named in a template, on the document itself or another one (`related.x.field.y`,
+`item.field.y` in a loop), not on `series.previous`."""
+
+
+@dataclass(frozen=True)
+class Reads:
+    """What a template field's template reads: `own`, the fields of the document itself;
+    `types`, the keys of the types of related documents; `keys`, every field it names, on the
+    document itself or on related ones (as written, also in loops); `series`, whether it reads
+    the document before in the series."""
+
+    own: frozenset[str]
+    types: frozenset[str]
+    keys: frozenset[str]
+    series: bool
+
+    @property
+    def others(self) -> bool:
+        """Whether it reads other documents than its own."""
+        return self.series or bool(self.types)
+
+
+def reads(template: str, paths: Iterable[str]) -> Reads:
+    """What `template` reads, from the paths it uses (`TemplateRenderer.check`)."""
+    own: set[str] = set()
+    types: set[str] = set()
+    series = False
+    for path in paths:
+        name, _, rest = path.partition(".")
+        head = rest.partition(".")[0]
+        if name == FIELD and head:
+            own.add(head)
+        elif name in (RELATED, RELATED_LIST) and head:
+            types.add(head)
+        elif name == SERIES:
+            series = True
+    keys = {found.group("key") or found.group("quoted") for found in _KEY.finditer(template)}
+    return Reads(frozenset(own), frozenset(types), frozenset(keys), series)
+
+
+def unknown_reads(
+    paths: Iterable[str], field_keys: Collection[str], type_keys: Collection[str]
+) -> list[str]:
+    """The paths of a template field's template that name nothing it can read: what
+    `templates.unknown_values` finds among `TEMPLATE_FIELD_NAMES`, a type that is not among
+    `type_keys` (`related.<type>`), and of the series anything but `series.previous`."""
+    unknown: list[str] = []
+    plain: list[str] = []
+    for path in sorted(paths):
+        name, _, rest = path.partition(".")
+        head = rest.partition(".")[0]
+        if name in (RELATED, RELATED_LIST):
+            if head not in type_keys:
+                unknown.append(path)
+        elif name == SERIES:
+            if head != PREVIOUS:
+                unknown.append(path)
+        else:
+            plain.append(path)
+    return sorted([*unknown, *unknown_values(plain, field_keys, TEMPLATE_FIELD_NAMES)])
+
+
+def type_keys(names: Mapping[DocumentTypeId, str]) -> dict[DocumentTypeId, str]:
+    """The key of each document type in templates (`related.<key>`), by its name."""
+    return {id: template_key(name) for id, name in names.items()}
+
+
+def _applies_to_any(
+    field: FieldDefinition, types: Collection[str], keys: Mapping[DocumentTypeId, str]
+) -> bool:
+    if field.document_type_ids is None:
+        return True
+    return any(keys.get(type_id) in types for type_id in field.document_type_ids)
+
+
+def _edges(
+    fields: Sequence[FieldDefinition],
+    reading: Mapping[FieldId, Reads],
+    keys: Mapping[DocumentTypeId, str],
+    *,
+    across: bool,
+) -> dict[FieldId, list[FieldId]]:
+    """For each template field, the template fields it reads: on its own document, and with
+    `across` on related ones."""
+    computed = sorted((item for item in fields if item.is_computed), key=field_order)
+    by_key = {item.key: item for item in computed}
+    edges: dict[FieldId, list[FieldId]] = {}
+    for field in computed:
+        read = reading[field.id]
+        targets = [by_key[key].id for key in sorted(read.own) if key in by_key]
+        if across and read.types:
+            targets += [
+                other.id
+                for other in computed
+                if other.key in read.keys
+                and _applies_to_any(other, read.types, keys)
+                and other.id not in targets
+            ]
+        edges[field.id] = targets
+    return edges
+
+
+def cycle(
+    fields: Sequence[FieldDefinition],
+    reading: Mapping[FieldId, Reads],
+    keys: Mapping[DocumentTypeId, str],
+) -> list[FieldDefinition] | None:
+    """The template fields of a cycle, in its order, if `fields` close one: a template field
+    reads itself, through other fields of its document or through related documents; None if
+    none does. `reading`: what each template field reads; `keys`: the key of each type."""
+    edges = _edges(fields, reading, keys, across=True)
+    by_id = {item.id: item for item in fields}
+    done: set[FieldId] = set()
+    for start in edges:
+        path: list[FieldId] = []
+        on_path: set[FieldId] = set()
+        stack: list[tuple[FieldId, int]] = [(start, 0)]
+        while stack:
+            node, index = stack.pop()
+            if index == 0:
+                if node in on_path:
+                    return [by_id[id] for id in path[path.index(node) :]]
+                if node in done:
+                    continue
+                path.append(node)
+                on_path.add(node)
+            targets = edges.get(node, [])
+            if index < len(targets):
+                stack.append((node, index + 1))
+                stack.append((targets[index], 0))
+            else:
+                path.pop()
+                on_path.discard(node)
+                done.add(node)
+    return None
+
+
+def computing_order(
+    fields: Sequence[FieldDefinition], reading: Mapping[FieldId, Reads]
+) -> list[FieldDefinition]:
+    """The template fields among `fields` in the order they are computed on one document: one
+    after the fields it reads there, else by position and name (`field_order`). Without cycles
+    (`cycle`): a field of one left over comes last."""
+    edges = _edges(fields, reading, {}, across=False)
+    by_id = {item.id: item for item in fields}
+    ordered: list[FieldDefinition] = []
+    placed: set[FieldId] = set()
+    waiting = list(edges)
+    while waiting:
+        ready = [id for id in waiting if all(t in placed or t == id for t in edges[id])]
+        if not ready:
+            ready = waiting[:1]
+        for id in ready:
+            ordered.append(by_id[id])
+            placed.add(id)
+        waiting = [id for id in waiting if id not in placed]
+    return ordered
+
+
+@dataclass(frozen=True)
+class Computed:
+    """What computing the template fields of a document gave: each one's value (None: empty)
+    and, for an empty one, why (`because`, with the field's name)."""
+
+    values: dict[FieldId, FieldValue | None]
+    empty: dict[FieldId, Reason]
+
+
+def compute(
+    fields: Sequence[FieldDefinition],
+    reading: Mapping[FieldId, Reads],
+    document_type: DocumentTypeId | None,
+    values: Mapping[str, TemplateValue],
+    render: Render,
+    writing: Writing,
+    *,
+    received: date | None = None,
+) -> Computed:
+    """Compute the template fields among `fields` that apply to `document_type`, in their
+    order, from `values` (what the template sees of the document, `TEMPLATE_FIELD_NAMES`): each
+    sees the values computed before it. A template that misses a value, fails or writes what
+    the field cannot read (`fields.read_written`) leaves its field empty, and says why."""
+    applying = [item for item in fields if item.applies_to(document_type)]
+    own: dict[str, TemplateValue] = dict(_mapping(values.get(FIELD)))
+    computed: dict[FieldId, FieldValue | None] = {}
+    empty: dict[FieldId, Reason] = {}
+    for field in computing_order(applying, reading):
+        assert field.template is not None
+        value: FieldValue | None = None
+        why: Reason | None = None
+        try:
+            text = render(field.template, {**values, FIELD: own})
+        except MissingValueError as missing:
+            why = because(ReasonCode.TEMPLATE_FIELD_MISSING, field=field.name, value=missing.path)
+        except ValidationError as error:
+            why = because(ReasonCode.TEMPLATE_FIELD_FAILED, field=field.name, error=str(error))
+        else:
+            value = read_written(field, text, writing, received=received)
+            if value is None:
+                wrote = " ".join(text.split())
+                said = (
+                    f"its template wrote {wrote!r:.80}, no {field.data_type}"
+                    if wrote
+                    else "its template wrote nothing"
+                )
+                why = because(ReasonCode.TEMPLATE_FIELD_FAILED, field=field.name, error=said)
+        computed[field.id] = value
+        if value is None:
+            own.pop(field.key, None)
+            assert why is not None
+            empty[field.id] = why
+        else:
+            own[field.key] = field_template_value(value)
+    return Computed(computed, empty)
+
+
+def _mapping(value: TemplateValue | None) -> Mapping[str, TemplateValue]:
+    return value if isinstance(value, Mapping) else {}

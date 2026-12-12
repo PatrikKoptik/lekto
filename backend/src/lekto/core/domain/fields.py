@@ -132,7 +132,9 @@ class FieldDefinition(MasterData):
 
     `assignment`: a `manual` field is never asked of the language model; a person or a rule
     sets it. Required, it keeps the document open until a person has set it
-    (`.knowledge/architecture/fields.md`).
+    (`.knowledge/architecture/fields.md`). A `template` field is computed from `template` (a
+    Liquid template, checked by the services) and set by nothing else
+    (`.knowledge/plans/template-fields.md`); only it has a template.
 
     `position`: where it stands among the fields: smaller first, the same
     by name (`field_order`).
@@ -146,10 +148,12 @@ class FieldDefinition(MasterData):
     required_types: frozenset[DocumentTypeId] = frozenset()
     description: str | None = None
     assignment: Assignment = Assignment.AUTO
+    template: str | None = None
     position: int = 0
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        self.template = _checked_template(self.assignment, self.template)
         if not isinstance(self.position, int) or isinstance(self.position, bool):
             raise ValidationError(f"position must be an int, got {self.position!r}")
         if abs(self.position) > MAX_FIELD_POSITION:
@@ -191,6 +195,7 @@ class FieldDefinition(MasterData):
         required_types: Collection[DocumentTypeId] = (),
         description: str | None = None,
         assignment: Assignment = Assignment.AUTO,
+        template: str | None = None,
         position: int = 0,
     ) -> Self:
         return cls(
@@ -203,9 +208,16 @@ class FieldDefinition(MasterData):
             required_types=frozenset(required_types),
             description=description,
             assignment=assignment,
+            template=template,
             position=position,
             created_at=now,
         )
+
+    def assign(self, assignment: Assignment, template: str | None = None) -> None:
+        """Who sets it from now on: the model reads it, a person or a rule sets it, or Lekto
+        computes it from `template` (checked by the caller). Values stay as they are."""
+        self.template = _checked_template(assignment, template)
+        self.assignment = assignment
 
     def place(self, position: int) -> None:
         """Where it stands among the fields (`field_order`)."""
@@ -267,8 +279,13 @@ class FieldDefinition(MasterData):
 
     @property
     def is_read(self) -> bool:
-        """Whether the language model reads it (not a field set by hand)."""
+        """Whether the language model reads it (not a field set by hand or computed)."""
         return self.assignment is Assignment.AUTO
+
+    @property
+    def is_computed(self) -> bool:
+        """Whether Lekto computes it from its template: nothing else sets it."""
+        return self.assignment is Assignment.TEMPLATE
 
     @property
     def key(self) -> str:
@@ -308,6 +325,24 @@ class FieldDefinition(MasterData):
         return ValidationError(
             f"field '{self.name}' ({self.data_type}) does not accept {value!r:.100}"
         )
+
+
+MAX_FIELD_TEMPLATE = 4000
+"""Characters of a template field's template."""
+
+
+def _checked_template(assignment: Assignment, template: str | None) -> str | None:
+    """The template a field with `assignment` has: one, not blank and not too long, for a
+    template field; none for another."""
+    if assignment is not Assignment.TEMPLATE:
+        if template is not None and template.strip():
+            raise ValidationError(because(ReasonCode.TEMPLATE_ONLY_FOR_TEMPLATE_FIELDS))
+        return None
+    if template is None or not template.strip():
+        raise ValidationError(because(ReasonCode.TEMPLATE_FIELD_NEEDS_TEMPLATE))
+    if len(template) > MAX_FIELD_TEMPLATE:
+        raise ValidationError(because(ReasonCode.INPUT_TOO_LONG, max=MAX_FIELD_TEMPLATE))
+    return template
 
 
 def field_order(field: FieldDefinition) -> tuple[int, str]:

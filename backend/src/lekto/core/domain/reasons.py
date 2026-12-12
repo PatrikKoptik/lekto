@@ -240,6 +240,8 @@ class ReasonCode(StrEnum):
     FIELD_USED_BY_PATTERNS = "field_used_by_patterns"
     FIELD_USED_BY_RULES = "field_used_by_rules"
     FIELD_USED_BY_WEBHOOKS = "field_used_by_webhooks"
+    FIELD_USED_BY_TEMPLATE_FIELDS = "field_used_by_template_fields"
+    TYPE_USED_BY_TEMPLATE_FIELDS = "type_used_by_template_fields"
     FIELD_KEY_TAKEN = "field_key_taken"
     IDENTIFIER_OF_PERSON = "identifier_of_person"
     IDENTIFIER_OF_CONTACT = "identifier_of_contact"
@@ -458,6 +460,14 @@ class ReasonCode(StrEnum):
     FIELD_IS_GLOBAL = "field_is_global"
     FIELD_ONLY_THIS_TYPE = "field_only_this_type"
     FIELD_NOT_FOR_TYPE = "field_not_for_type"
+    FIELD_IS_TEMPLATE = "field_is_template"
+    FIELD_SET_BY_RULES = "field_set_by_rules"
+    TEMPLATE_FIELD_NEEDS_TEMPLATE = "template_field_needs_template"
+    TEMPLATE_ONLY_FOR_TEMPLATE_FIELDS = "template_only_for_template_fields"
+    TEMPLATE_FIELDS_ONLY = "template_fields_only"
+    TEMPLATE_FIELDS_CYCLE = "template_fields_cycle"
+    TEMPLATE_FIELD_MISSING = "template_field_missing"
+    TEMPLATE_FIELD_FAILED = "template_field_failed"
     NOT_A_URL = "not_a_url"
     URL_NOT_HTTP = "url_not_http"
     RECEIPT_IN_FUTURE = "receipt_in_future"
@@ -841,6 +851,12 @@ TEMPLATES: Mapping[ReasonCode, str] = {
     ReasonCode.FIELD_USED_BY_WEBHOOKS: (
         "field.{key} is used by the templates of the webhooks {webhooks:list}"
     ),
+    ReasonCode.FIELD_USED_BY_TEMPLATE_FIELDS: (
+        "field.{key} is read by the template fields {fields:list}"
+    ),
+    ReasonCode.TYPE_USED_BY_TEMPLATE_FIELDS: (
+        "related.{key} is read by the template fields {fields:list}"
+    ),
     ReasonCode.FIELD_KEY_TAKEN: "'{field}' would be field.{key} in templates, as '{other}' is",
     ReasonCode.IDENTIFIER_OF_PERSON: "'{value}' is an identifier of a person",
     ReasonCode.IDENTIFIER_OF_CONTACT: (
@@ -1173,6 +1189,22 @@ TEMPLATES: Mapping[ReasonCode, str] = {
     ReasonCode.CHOICES_NOT_UNIQUE: "choices must be unique",
     ReasonCode.ONLY_CHOICE_FIELDS_CHOICES: "only choice fields have choices",
     ReasonCode.FIELD_NEEDS_TYPE: "give at least one document type, or null for global",
+    ReasonCode.FIELD_IS_TEMPLATE: "'{name}' is computed from its template: nothing else sets it",
+    ReasonCode.FIELD_SET_BY_RULES: (
+        "the rules {rules:list} set '{name}': a field set by rules cannot be computed from a"
+        " template"
+    ),
+    ReasonCode.TEMPLATE_FIELD_NEEDS_TEMPLATE: "a field computed from a template needs a template",
+    ReasonCode.TEMPLATE_ONLY_FOR_TEMPLATE_FIELDS: (
+        "only a field computed from a template (assignment 'template') has a template"
+    ),
+    ReasonCode.TEMPLATE_FIELDS_ONLY: "only fields are computed from a template, tags are not",
+    ReasonCode.TEMPLATE_FIELD_MISSING: "'{field}' is computed empty: its template misses {value}",
+    ReasonCode.TEMPLATE_FIELD_FAILED: "'{field}' is computed empty: {error}",
+    ReasonCode.TEMPLATE_FIELDS_CYCLE: (
+        "the template fields {fields:list} read each other: a template field cannot read"
+        " itself, through other fields or related documents either"
+    ),
     ReasonCode.FIELD_IS_GLOBAL: "'{field}' is global: it belongs to every type",
     ReasonCode.FIELD_ONLY_THIS_TYPE: (
         "'{field}' belongs to no other type: give it one or delete it in its own dialog"
