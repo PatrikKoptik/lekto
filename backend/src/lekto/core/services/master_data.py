@@ -699,10 +699,9 @@ class MasterDataService:
         leaves it) and from what (`template`; UNSET leaves it): switched to a template, or
         with a new template or scope, a job computes it anew on every document it applies to,
         empty ones too (not while a rule sets it: ConflictError); switched back, its values
-        stay as they are; where it stands (`position`; None leaves
-        it); name (title
-        patterns that use it follow); choices (adding is free,
-        removing only what no document uses); scope (`None`: global; widening is free,
+        stay as they are; where it stands (`position`; None leaves it); name (title patterns
+        and templates that use it follow); choices (adding is free, removing only what no
+        document uses); scope (`None`: global; widening is free,
         narrowing only while no document outside the new scope has a value; the types it is
         required for narrow with it); required (global) or the types it is required for. The
         data type never changes. ConflictError if values are in use."""

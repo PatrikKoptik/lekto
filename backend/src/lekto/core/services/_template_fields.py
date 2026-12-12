@@ -231,15 +231,16 @@ def _age(document: Document) -> tuple[date, datetime, str]:
     return age((document.id, document.document_date, document.created_at))
 
 
-async def previous_in_series(uow: UnitOfWork, document: Document) -> Document | None:
-    """The document before `document` in its series: of its contact and type (and number,
-    `expected.series_groups`), dated before it; over every document through processing."""
+async def _series(uow: UnitOfWork, document: Document) -> list[Document]:
+    """The series of `document` (of its contact and type, and number, `expected.series_groups`),
+    oldest first, `document` in it; over every document through processing. Empty for one that
+    is in none (no contact, type or document date)."""
     if (
         document.contact_id is None
         or document.document_type_id is None
         or document.document_date is None
     ):
-        return None
+        return []
     wanted = DocumentFilter(
         lanes=frozenset(Lane),
         dated=True,
@@ -250,12 +251,23 @@ async def previous_in_series(uow: UnitOfWork, document: Document) -> Document | 
     documents[document.id] = document
     facts = await uow.document_facts.of_documents(list(documents))
     for items in series_groups(list(documents.values()), facts).values():
-        if all(item.id != document.id for item in items):
-            continue
-        ordered = sorted((documents[item.id] for item in items), key=_age)
-        at = next(index for index, item in enumerate(ordered) if item.id == document.id)
-        return ordered[at - 1] if at > 0 else None
-    return None
+        if any(item.id == document.id for item in items):
+            return sorted((documents[item.id] for item in items), key=_age)
+    return []
+
+
+async def previous_in_series(uow: UnitOfWork, document: Document) -> Document | None:
+    """The document before `document` in its series (`_series`)."""
+    series = await _series(uow, document)
+    at = next((index for index, item in enumerate(series) if item.id == document.id), 0)
+    return series[at - 1] if at > 0 else None
+
+
+async def next_in_series(uow: UnitOfWork, document: Document) -> Document | None:
+    """The document after `document` in its series (`_series`): the one whose previous it is."""
+    series = await _series(uow, document)
+    at = next((index for index, item in enumerate(series) if item.id == document.id), None)
+    return series[at + 1] if at is not None and at + 1 < len(series) else None
 
 
 async def related_by_type(
@@ -279,17 +291,14 @@ async def related_by_type(
     return grouped
 
 
-async def compute_document(
+async def computed_for(
     uow: UnitOfWork,
     templates: TemplateRenderer,
     document: Document,
-    now: datetime,
-    *,
-    definitions: Mapping[FieldId, FieldDefinition] | None = None,
+    definitions: Mapping[FieldId, FieldDefinition],
 ) -> Computed | None:
-    """Compute the template fields of `document` and write those whose value changed
-    (`document.updated`); None if none applies to it."""
-    definitions = definitions if definitions is not None else await field_definitions(uow)
+    """What the template fields of `document` compute to (among `definitions`), nothing
+    written; None if none applies to it."""
     applying = [
         item
         for item in definitions.values()
@@ -318,7 +327,7 @@ async def compute_document(
                     key: [await seen.values(item) for item in items]
                     for key, items in grouped.items()
                 }
-    computed = compute(
+    return compute(
         list(definitions.values()),
         read,
         document.document_type_id,
@@ -327,9 +336,103 @@ async def compute_document(
         templates.writing,
         received=document.created_at.date(),
     )
+
+
+async def compute_document(
+    uow: UnitOfWork,
+    templates: TemplateRenderer,
+    document: Document,
+    now: datetime,
+    *,
+    definitions: Mapping[FieldId, FieldDefinition] | None = None,
+) -> Computed | None:
+    """Compute the template fields of `document` and write those whose value changed into it
+    (`document.updated`; the caller stores it); None if none applies to it."""
+    definitions = definitions if definitions is not None else await field_definitions(uow)
+    computed = await computed_for(uow, templates, document, definitions)
+    if computed is None:
+        return None
     changes = {
         id: value for id, value in computed.values.items() if document.fields.get(id) != value
     }
     if changes:
         document.apply_changes(DocumentChanges(fields=changes), definitions, now)
     return computed
+
+
+async def follow_old_series(
+    uow: UnitOfWork,
+    templates: TemplateRenderer,
+    before: Document,
+    after: Document,
+    definitions: Mapping[FieldId, FieldDefinition],
+    now: datetime,
+) -> None:
+    """`after` left the place in its series `before` had (another contact, type or document
+    date): a `COMPUTE_JOB` for the document after it there, if a template field reads the
+    series; the new place follows by `FOLLOW_JOB` (the event of the change)."""
+    if (before.contact_id, before.document_type_id, before.document_date) == (
+        after.contact_id,
+        after.document_type_id,
+        after.document_date,
+    ):
+        return
+    computed = [
+        item
+        for item in definitions.values()
+        if item.is_computed and item.applies_to(before.document_type_id)
+    ]
+    if not any(read.series for read in reading(templates, computed).values()):
+        return
+    following = await next_in_series(uow, before)
+    if following is not None and following.id != after.id:
+        await queue_compute(uow, following.id, now)
+
+
+async def has_template_fields(uow: UnitOfWork) -> bool:
+    """Whether any field is computed from its template."""
+    return any(item.is_computed for item in await uow.fields.list_all())
+
+
+async def queue_recompute_space(uow: UnitOfWork, space: SpaceId, now: datetime) -> None:
+    """The members of `space` changed: what template fields see of other documents may change
+    with them (`_Seen.counts`); a `RECOMPUTE_JOB` if any field is computed."""
+    if await has_template_fields(uow):
+        await queue_recompute(uow, now, space=space)
+
+
+async def dependents(
+    uow: UnitOfWork,
+    templates: TemplateRenderer,
+    document: Document,
+    definitions: Mapping[FieldId, FieldDefinition],
+) -> list[DocumentId]:
+    """The documents whose template fields may read `document`: those related to it whose
+    template fields read related documents (of any type: its type may have changed), and the
+    one after it in its series if a template field of its type reads the series."""
+    computed = [item for item in definitions.values() if item.is_computed]
+    if not computed:
+        return []
+    read = reading(templates, computed)
+    found: list[DocumentId] = []
+    if any(
+        read[item.id].series and item.applies_to(document.document_type_id) for item in computed
+    ):
+        following = await next_in_series(uow, document)
+        if following is not None:
+            found.append(following.id)
+    by_types = [item for item in computed if read[item.id].types]
+    if by_types:
+        relations = [
+            item
+            for item in await uow.document_relations.of_document(document.id)
+            if item.state is RelationState.SET
+        ]
+        others = await uow.documents.find_many([item.other(document.id) for item in relations])
+        found += [
+            other.id
+            for other in others.values()
+            if other.id not in found
+            and any(item.applies_to(other.document_type_id) for item in by_types)
+        ]
+    return found

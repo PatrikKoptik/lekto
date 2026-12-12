@@ -50,7 +50,7 @@ class Assignment(StrEnum):
     """Who sets a value: Lekto's classification (`auto`: the signals propose it, the model is
     asked for it), only a person or a rule (`manual`: values no document shows, such as the
     number stamped on the paper copy), or, for fields only, nobody: Lekto computes it from the
-    field's template (`template`, `.knowledge/plans/template-fields.md`)."""
+    field's template (`template`, `domain.template_fields`)."""
 
     AUTO = "auto"
     MANUAL = "manual"

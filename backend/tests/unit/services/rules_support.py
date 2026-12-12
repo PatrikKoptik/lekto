@@ -247,7 +247,11 @@ class RuleWorld:
     @property
     def documents(self) -> DocumentService:
         return DocumentService(
-            self.world.uow, self.world.clock, self.world.object_store, rules=self.change_rules
+            self.world.uow,
+            self.world.clock,
+            self.world.object_store,
+            rules=self.change_rules,
+            templates=builders.TEMPLATES,
         )
 
     @property

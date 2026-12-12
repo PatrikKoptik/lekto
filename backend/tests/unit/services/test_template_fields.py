@@ -1,0 +1,440 @@
+"""Template fields in the services (`template_fields`, `_template_fields`): computed at intake
+and on a person's change, followed to the documents that read a changed one, the paths that
+may not write them, the master data around them, the jobs and the switch's numbers.
+
+Why it is built so: `.knowledge/architecture/lekto-reasons-tests.md`."""
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from lekto.adapters.outbound.memory.event_bus import MemoryEventBus
+from lekto.core.domain.documents import Document, DocumentChanges
+from lekto.core.domain.errors import (
+    ConflictError,
+    PermissionDeniedError,
+    ValidationError,
+)
+from lekto.core.domain.events import DocumentUpdated
+from lekto.core.domain.fields import FieldDefinition, FieldType, FieldValue
+from lekto.core.domain.ids import ContactId, DocumentTypeId, FieldId, SpaceId
+from lekto.core.domain.master_data import Assignment
+from lekto.core.domain.pipeline import Lane, Node
+from lekto.core.domain.reasons import ReasonCode
+from lekto.core.domain.rights import Actor
+from lekto.core.domain.rules import (
+    AddTags,
+    Condition,
+    ConditionField,
+    Operator,
+    SetField,
+    Trigger,
+)
+from lekto.core.domain.spaces import SpaceRole
+from lekto.core.domain.users import Role, User
+from lekto.core.services._access import field_definitions
+from lekto.core.services.relations import RelationService
+from lekto.core.services.template_fields import SUBSCRIBER
+from tests import builders
+from tests.unit.services.rules_support import Classifies, RuleWorld, all_of, definition
+from tests.unit.services.support import World
+
+INVOICE = "Rechnung"
+REMINDER = "Mahnung"
+
+
+@dataclass
+class Setup:
+    world: World
+    rules: RuleWorld
+    bus: MemoryEventBus
+    owner: User
+
+    @property
+    def admin(self) -> Actor:
+        return Actor(self.rules.admin.id)
+
+    async def field(
+        self,
+        name: str,
+        template: str | None = None,
+        *,
+        types: list[DocumentTypeId] | None = None,
+        data_type: FieldType = FieldType.NUMBER,
+        required: bool = False,
+    ) -> FieldDefinition:
+        return await self.world.master_data.create_field(
+            self.admin,
+            name,
+            data_type,
+            document_type_ids=types,
+            assignment=Assignment.TEMPLATE if template else Assignment.MANUAL,
+            template=template,
+            required=required,
+        )
+
+    async def document(
+        self,
+        *,
+        kind: DocumentTypeId | None = None,
+        contact: ContactId | None = None,
+        day: date | None = None,
+        fields: dict[FieldId, FieldValue | None] | None = None,
+        space: SpaceId | None = None,
+        owner: User | None = None,
+    ) -> Document:
+        """A processed (green) document, stored as it is, nothing computed."""
+        owner = owner or self.owner
+        home = space or (await self.world.personal_space(owner)).id
+        document = builders.processed(owner, builders.personal_space(owner))
+        document.space_id = home
+        async with self.world.uow() as uow:
+            document.apply_changes(
+                DocumentChanges(
+                    document_type_id=kind,
+                    contact_id=contact,
+                    document_date=day,
+                    fields=fields or {},
+                ),
+                await field_definitions(uow),
+                builders.NOW,
+            )
+            document.pull_events()
+            await uow.documents.add(document)
+            await uow.commit()
+        return document
+
+    async def change(self, document: Document, **fields: FieldValue | None) -> None:
+        """The owner sets fields by their key."""
+        async with self.world.uow() as uow:
+            keys = {item.key: item.id for item in await uow.fields.list_all()}
+        changes = DocumentChanges(fields={keys[key]: value for key, value in fields.items()})
+        await self.world.documents.change_metadata(Actor(self.owner.id), document.id, changes)
+
+    async def settle(self) -> None:
+        """Deliver the events and run the template fields' jobs until nothing is left."""
+        service = self.world.template_fields
+        while True:
+            moved = await self.bus.dispatch()
+            moved += await builders.drain(service)
+            if not moved:
+                return
+
+    async def value(self, document: Document, field: FieldDefinition) -> FieldValue | None:
+        async with self.world.uow() as uow:
+            stored = await uow.documents.find_with_trash(document.id)
+        assert stored is not None
+        return stored.fields.get(field.id)
+
+    async def relate(self, first: Document, second: Document) -> None:
+        await RelationService(self.world.uow, self.world.clock).relate(
+            Actor(self.owner.id), first.id, second.id
+        )
+
+
+@pytest.fixture
+async def setup(world: World) -> Setup:
+    bus = MemoryEventBus(world.database, clock=world.clock, retry=builders.EVENT_RETRY)
+    bus.subscribe(SUBSCRIBER, world.template_fields.on_event)
+    rules = RuleWorld(world, await world.user(role=Role.ADMIN))
+    return Setup(world, rules, bus, await world.user())
+
+
+# --- a person's change ----------------------------------------------------------------------------
+
+
+async def test_a_person_changes_an_input_and_the_template_field_follows(setup: Setup) -> None:
+    gross = await setup.field("Brutto")
+    double = await setup.field("Doppelt", "{{ field.brutto | times: 2 }}")
+    document = await setup.document()
+    await setup.change(document, brutto=Decimal(10))
+    assert await setup.value(document, double) == Decimal(20)
+    # Sent back unchanged with another input, it passes; another value is refused.
+    await setup.change(document, brutto=Decimal(11), doppelt=Decimal(20))
+    assert await setup.value(document, double) == Decimal(22)
+    with pytest.raises(ValidationError) as refused:
+        await setup.change(document, doppelt=Decimal(5))
+    assert refused.value.reason.code is ReasonCode.FIELD_IS_TEMPLATE
+    assert await setup.value(document, gross) == Decimal(11)
+
+
+async def test_a_change_rule_sees_the_computed_value(setup: Setup) -> None:
+    await setup.field("Brutto")
+    double = await setup.field("Doppelt", "{{ field.brutto | times: 2 }}")
+    tag = await setup.rules.tag("Groß")
+    seen = Condition(field=ConditionField.FIELD, op=Operator.PRESENT, field_id=double.id)
+    await setup.rules.global_rule(definition("Sieht", seen, AddTags(frozenset({tag.id}))))
+    document = await setup.document()
+    async with setup.world.uow() as uow:
+        keys = {item.key: item.id for item in await uow.fields.list_all()}
+    await setup.rules.documents.change_metadata(
+        Actor(setup.owner.id), document.id, DocumentChanges(fields={keys["brutto"]: Decimal(3)})
+    )
+    stored = await setup.rules.stored(document)
+    assert stored.fields[double.id] == Decimal(6)
+    assert tag.id in stored.tag_ids
+
+
+# --- intake -------------------------------------------------------------------------------------
+
+
+async def test_intake_computes_them_and_a_rule_sees_them(setup: Setup) -> None:
+    invoice = await setup.rules.document_type(INVOICE)
+    named = await setup.field("Art", "{{ document_type }}", data_type=FieldType.TEXT)
+    tag = await setup.rules.tag("Benannt")
+    seen = Condition(
+        field=ConditionField.FIELD, op=Operator.IS, value="Rechnung", field_id=named.id
+    )
+    rule = definition("Sieht", seen, AddTags(frozenset({tag.id})), triggers=(Trigger.INGEST,))
+    await setup.rules.global_rule(rule)
+    document = await setup.rules.arrive(setup.owner, classify=Classifies(document_type=invoice.id))
+    assert document.fields[named.id] == "Rechnung"
+    assert tag.id in document.tag_ids
+    assert document.lane is Lane.GREEN
+
+
+async def test_a_required_template_field_computed_empty_waits_at_intake(setup: Setup) -> None:
+    invoice = await setup.rules.document_type(INVOICE)
+    await setup.field("Brutto")
+    await setup.field("Optional", "{{ field.brutto | times: 2 }}")
+    await setup.field("Pflicht", "{{ field.brutto | times: 3 }}", required=True)
+    document = await setup.rules.arrive(setup.owner, classify=Classifies(document_type=invoice.id))
+    assert document.lane is Lane.YELLOW
+    entry = (await setup.rules.log(document))[-1]
+    assert entry.node is Node.APPLY_RULES
+    assert [(reason.code, reason.params) for reason in entry.result.reasons] == [
+        (ReasonCode.TEMPLATE_FIELD_MISSING, {"field": "Pflicht", "value": "field.brutto"})
+    ]
+
+
+# --- following a change -------------------------------------------------------------------------
+
+
+@dataclass
+class Related:
+    invoice: Document
+    reminder: Document
+    amount: FieldDefinition
+    open: FieldDefinition
+
+
+async def related(setup: Setup, *, space: SpaceId | None = None) -> Related:
+    """An invoice of 100 and a reminder whose `Offen` reads it, related, settled; the reminder
+    in `space` if given."""
+    invoice_type = await setup.rules.document_type(INVOICE)
+    reminder_type = await setup.rules.document_type(REMINDER)
+    amount = await setup.field("Betrag", types=[invoice_type.id])
+    open = await setup.field(
+        "Offen", "{{ related.rechnung.field.betrag }}", types=[reminder_type.id]
+    )
+    invoice = await setup.document(
+        kind=invoice_type.id, day=date(2026, 11, 1), fields={amount.id: Decimal(100)}
+    )
+    reminder = await setup.document(kind=reminder_type.id, day=date(2026, 12, 1), space=space)
+    await setup.relate(reminder, invoice)
+    await setup.settle()
+    return Related(invoice, reminder, amount, open)
+
+
+async def test_a_related_document_changes_and_its_reader_follows(setup: Setup) -> None:
+    found = await related(setup)
+    assert await setup.value(found.reminder, found.open) == Decimal(100)
+    events = len(setup.world.events())
+    await setup.change(found.invoice, betrag=Decimal(80))
+    await setup.settle()
+    assert await setup.value(found.reminder, found.open) == Decimal(80)
+    updated = [
+        event
+        for event in setup.world.events()[events:]
+        if isinstance(event, DocumentUpdated) and event.document_id == found.reminder.id
+    ]
+    assert [event.fields for event in updated] == [("fields",)]
+    # Recomputing runs no rules.
+    assert not [entry for entry in await setup.rules.log(found.reminder) if entry.run > 1]
+
+
+async def test_a_relation_that_goes_or_a_document_in_the_trash_empties_it(setup: Setup) -> None:
+    found = await related(setup)
+    await setup.world.documents.delete(Actor(setup.owner.id), found.invoice.id)
+    await setup.settle()
+    assert await setup.value(found.reminder, found.open) is None
+    await setup.world.trash.restore(Actor(setup.owner.id), found.invoice.id)
+    await setup.settle()
+    assert await setup.value(found.reminder, found.open) == Decimal(100)
+    await RelationService(setup.world.uow, setup.world.clock).unrelate(
+        Actor(setup.owner.id), found.reminder.id, found.invoice.id
+    )
+    await setup.settle()
+    assert await setup.value(found.reminder, found.open) is None
+
+
+async def test_a_running_sum_over_a_series_follows_its_first(setup: Setup) -> None:
+    kind = await setup.rules.document_type("Abschlag")
+    contact = await setup.rules.contact("Stadtwerke")
+    await setup.field("Betrag")
+    total = await setup.field(
+        "Summe", "{{ series.previous.field.summe | default: 0 | plus: field.betrag }}"
+    )
+    documents = []
+    for month in range(1, 6):
+        document = await setup.document(kind=kind.id, contact=contact.id, day=date(2026, month, 1))
+        documents.append(document)
+    for document in documents:
+        await setup.change(document, betrag=Decimal(10))
+        await setup.settle()
+    assert [await setup.value(item, total) for item in documents] == [
+        Decimal(value) for value in (10, 20, 30, 40, 50)
+    ]
+    await setup.change(documents[0], betrag=Decimal(15))
+    await setup.settle()
+    assert [await setup.value(item, total) for item in documents] == [
+        Decimal(value) for value in (15, 25, 35, 45, 55)
+    ]
+    # Leaving its place in the series, the next one follows.
+    await setup.world.documents.change_metadata(
+        Actor(setup.owner.id), documents[2].id, DocumentChanges(document_date=date(2025, 1, 1))
+    )
+    await setup.settle()
+    assert [await setup.value(item, total) for item in documents] == [
+        Decimal(value) for value in (25, 35, 10, 45, 55)
+    ]
+
+
+# --- rights -------------------------------------------------------------------------------------
+
+
+async def test_another_document_counts_only_if_every_reader_may_read_it(setup: Setup) -> None:
+    other = await setup.world.user()
+    owner = Actor(setup.owner.id)
+    shared = await setup.world.spaces.create(owner, "Haushalt", members={other.id: SpaceRole.EDIT})
+    found = await related(setup, space=shared.id)
+    # The invoice lies in the owner's personal space: the other member cannot read it.
+    assert await setup.value(found.reminder, found.open) is None
+    await setup.world.documents.move(owner, found.invoice.id, shared.id)
+    await setup.settle()
+    assert await setup.value(found.reminder, found.open) == Decimal(100)
+
+
+async def test_the_members_of_a_space_change_and_what_reads_across_follows(
+    setup: Setup,
+) -> None:
+    other = await setup.world.user()
+    owner = Actor(setup.owner.id)
+    shared = await setup.world.spaces.create(owner, "Haushalt", members={other.id: SpaceRole.EDIT})
+    papers = await setup.world.spaces.create(owner, "Papiere")
+    found = await related(setup, space=shared.id)
+    await setup.world.documents.move(owner, found.invoice.id, papers.id)
+    await setup.settle()
+    assert await setup.value(found.reminder, found.open) is None
+    await setup.world.spaces.set_member(owner, papers.id, other.id, SpaceRole.EDIT)
+    await setup.settle()
+    assert await setup.value(found.reminder, found.open) == Decimal(100)
+
+
+# --- the admins' actions ------------------------------------------------------------------------
+
+
+async def test_a_new_template_field_is_computed_on_the_documents_there_are(
+    setup: Setup,
+) -> None:
+    gross = await setup.field("Brutto")
+    documents = [await setup.document(fields={gross.id: Decimal(n)}) for n in (1, 2)]
+    double = await setup.field("Doppelt", "{{ field.brutto | times: 2 }}")
+    await setup.settle()
+    assert [await setup.value(item, double) for item in documents] == [Decimal(2), Decimal(4)]
+    # Changed meanwhile without Lekto computing it: the admins compute it anew.
+    async with setup.world.uow() as uow:
+        stored = await uow.documents.get(documents[0].id)
+        stored.fields.pop(double.id)
+        await uow.documents.update(stored)
+        await uow.commit()
+    with pytest.raises(PermissionDeniedError):
+        await setup.world.template_fields.recompute(Actor(setup.owner.id), double.id)
+    assert await setup.world.template_fields.recompute(setup.admin, double.id) == 2
+    await setup.settle()
+    assert await setup.value(documents[0], double) == Decimal(2)
+    with pytest.raises(ValidationError):
+        await setup.world.template_fields.recompute(setup.admin, gross.id)
+
+
+async def test_switching_to_a_template_says_what_changes_then_replaces_the_values(
+    setup: Setup,
+) -> None:
+    gross = await setup.field("Brutto")
+    note = await setup.field("Notiz")
+    same = await setup.document(fields={gross.id: Decimal(5)})
+    other = await setup.document(fields={gross.id: Decimal(5)})
+    empty = await setup.document()
+    for document, value in ((same, 10), (other, 3), (empty, 7)):
+        await setup.change(document, notiz=Decimal(value))
+    template = "{{ field.brutto | times: 2 }}"
+    preview = await setup.world.template_fields.preview_switch(setup.admin, note.id, template)
+    assert (preview.documents, preview.checked) == (3, 3)
+    assert (preview.changed, preview.emptied, preview.by_person) == (1, 1, 3)
+    with pytest.raises(ValidationError):
+        await setup.world.template_fields.preview_switch(setup.admin, note.id, "{{ field.notiz }}")
+    await setup.world.master_data.change_field(
+        setup.admin, note.id, assignment=Assignment.TEMPLATE, template=template
+    )
+    await setup.settle()
+    assert [await setup.value(item, note) for item in (same, other, empty)] == [
+        Decimal(10),
+        Decimal(10),
+        None,
+    ]
+    # Back to a field set by hand: the values stay.
+    await setup.world.master_data.change_field(setup.admin, note.id, assignment=Assignment.MANUAL)
+    await setup.settle()
+    assert await setup.value(other, note) == Decimal(10)
+
+
+# --- master data --------------------------------------------------------------------------------
+
+
+async def test_a_field_a_rule_sets_is_not_switched_to_a_template(setup: Setup) -> None:
+    note = await setup.field("Notiz")
+    api = all_of(Condition(field=ConditionField.CHANNEL, op=Operator.IS, value="api"))
+    await setup.rules.global_rule(definition("Setzt", api, SetField(note.id, "1")))
+    with pytest.raises(ConflictError) as refused:
+        await setup.world.master_data.change_field(
+            setup.admin, note.id, assignment=Assignment.TEMPLATE, template="{{ title }}"
+        )
+    assert refused.value.reason.code is ReasonCode.FIELD_SET_BY_RULES
+    double = await setup.field("Doppelt", "{{ field.notiz | times: 2 }}")
+    with pytest.raises(ValidationError) as saved:
+        await setup.rules.global_rule(definition("Setzt auch", api, SetField(double.id, "1")))
+    assert saved.value.reason.code is ReasonCode.FIELD_IS_TEMPLATE
+
+
+async def test_renaming_rewrites_the_templates_and_what_they_read_stays(setup: Setup) -> None:
+    invoice = await setup.rules.document_type(INVOICE)
+    gross = await setup.field("Brutto")
+    double = await setup.field(
+        "Doppelt", "{{ field.brutto | times: 2 }}{{ related_list.rechnung | size }}"
+    )
+    await setup.world.master_data.change_field(setup.admin, gross.id, name="Bruttobetrag")
+    await setup.world.master_data.change_document_type(setup.admin, invoice.id, name="Beleg")
+    async with setup.world.uow() as uow:
+        stored = await uow.fields.get(double.id)
+    assert stored.template == "{{ field.bruttobetrag | times: 2 }}{{ related_list.beleg | size }}"
+    with pytest.raises(ConflictError) as field_read:
+        await setup.world.master_data.delete_field(setup.admin, gross.id)
+    assert field_read.value.reason.code is ReasonCode.FIELD_USED_BY_TEMPLATE_FIELDS
+    with pytest.raises(ConflictError) as type_read:
+        await setup.world.master_data.delete_document_type(setup.admin, invoice.id)
+    assert type_read.value.reason.code is ReasonCode.TYPE_USED_BY_TEMPLATE_FIELDS
+
+
+async def test_a_template_field_goes_with_its_values(setup: Setup) -> None:
+    gross = await setup.field("Brutto")
+    double = await setup.field("Doppelt", "{{ field.brutto | times: 2 }}")
+    document = await setup.document(fields={gross.id: Decimal(4)})
+    await setup.settle()
+    assert await setup.value(document, double) == Decimal(8)
+    await setup.world.master_data.delete_field(setup.admin, double.id)
+    assert await setup.value(document, double) is None
+    with pytest.raises(ValidationError) as cycle:
+        await setup.field("Kreis", "{{ field.kreis | plus: 1 }}")
+    assert cycle.value.reason.code is ReasonCode.TEMPLATE_FIELDS_CYCLE

@@ -64,6 +64,7 @@ from lekto.core.services.rules.nodes import ApplyRulesNode
 from lekto.core.services.spaces import SpaceService
 from lekto.core.services.tasks.desk import TaskDesk
 from lekto.core.services.tasks.service import TaskService
+from lekto.core.services.template_fields import TemplateFieldsService
 from lekto.core.services.trash import TrashService
 from lekto.core.services.users import UserService
 from lekto.core.services.webhooks import WebhookDeliveryService, WebhookPolicy, WebhookService
@@ -200,7 +201,13 @@ class World:
 
     @property
     def documents(self) -> DocumentService:
-        return DocumentService(self.uow, self.clock, self.object_store)
+        return DocumentService(
+            self.uow, self.clock, self.object_store, templates=builders.TEMPLATES
+        )
+
+    @property
+    def template_fields(self) -> TemplateFieldsService:
+        return TemplateFieldsService(self.uow, self.clock, builders.TEMPLATES)
 
     @property
     def editing(self) -> EditingService:

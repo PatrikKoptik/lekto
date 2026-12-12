@@ -12,6 +12,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,7 @@ from lekto.core.domain.fields import (
     MAX_SUMMED_FIELDS,
     SORTABLE_TYPES,
     SUMMED_TYPES,
+    FieldDefinition,
     FieldType,
     FieldValue,
 )
@@ -108,6 +110,7 @@ from lekto.core.ports.repository import (
     FacetBy,
     SortKey,
 )
+from lekto.core.ports.templates import TemplateRenderer
 from lekto.core.ports.unit_of_work import UnitOfWork, UnitOfWorkFactory
 from lekto.core.services._access import (
     access_to,
@@ -127,6 +130,7 @@ from lekto.core.services._first_runs import keep_verdicts
 from lekto.core.services._identifiers import as_seen, knows, member_spaces
 from lekto.core.services._moves import move_by_person, move_target
 from lekto.core.services._tags import expand, expanded, tag_counts, tag_tree
+from lekto.core.services._template_fields import compute_document, follow_old_series
 from lekto.core.services._trash import put_in_trash, went_into
 from lekto.core.services.fact_decisions import FactDecision, decide_fact
 from lekto.core.services.inbox import Review, inbox_filter, node_reviews, open_nodes
@@ -483,12 +487,15 @@ class DocumentService:
         *,
         rules: ChangeRules | None = None,
         metadata: MetadataReader | None = None,
+        templates: TemplateRenderer | None = None,
         text_max: int = TEXT_MAX,
     ) -> None:
         """`rules`: run the change rules when a person changes a document's metadata;
-        `metadata` reads what its files say about themselves; `text_max`: the most characters
-        of a document's text one piece holds (`read_text`)."""
+        `metadata` reads what its files say about themselves; `templates`: compute the
+        template fields when a person changes a document's metadata; `text_max`: the most
+        characters of a document's text one piece holds (`read_text`)."""
         self._text_max = text_max
+        self._templates = templates
         self._uow = uow
         self._clock = clock
         self._store = object_store
@@ -1338,6 +1345,9 @@ class DocumentService:
                     )
             elif confirm and CONFIRMING & set(changed):
                 document.record_decision()  # tags set by hand: no confirmation, but a decision
+            # The change rules see the template fields computed; what they change computes
+            # them again.
+            await self._compute(uow, document, definitions, now)
             run = None
             if rules is not None:
                 run = await rules.after_change(
@@ -1352,9 +1362,14 @@ class DocumentService:
                     log=not dry_run,
                     via=via,
                 )
+                await self._compute(uow, document, definitions, now)
             space = await uow.spaces.get(document.space_id)
             access = document_access(user, document, space)
             if not dry_run:
+                if self._templates is not None:
+                    await follow_old_series(
+                        uow, self._templates, before, document, definitions, now
+                    )
                 await _save(uow, document)
                 # What its relations rest on changed, by the person or by the rules.
                 if relates_between(before, document):
@@ -1362,6 +1377,16 @@ class DocumentService:
                 await uow.commit()
         report = access is not None and access.can_edit
         return MetadataChange(document, access, space, run if report else None, before)
+
+    async def _compute(
+        self,
+        uow: UnitOfWork,
+        document: Document,
+        definitions: Mapping[FieldId, FieldDefinition],
+        now: datetime,
+    ) -> None:
+        if self._templates is not None:
+            await compute_document(uow, self._templates, document, now, definitions=definitions)
 
     async def move(
         self, actor: Actor, id: DocumentId, space: SpaceId, *, via: ViaToken | None = None

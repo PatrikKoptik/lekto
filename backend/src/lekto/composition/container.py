@@ -168,6 +168,7 @@ from lekto.core.services.spaces import SpaceService
 from lekto.core.services.stream import StreamService
 from lekto.core.services.tasks.desk import TaskDesk
 from lekto.core.services.tasks.service import TaskService
+from lekto.core.services.template_fields import TemplateFieldsService
 from lekto.core.services.trash import TrashService
 from lekto.core.services.updates import UpdateService
 from lekto.core.services.users import UserService
@@ -626,6 +627,7 @@ class Services:
     documents: DocumentService
     inbox: InboxService
     pipeline: PipelineService
+    template_fields: TemplateFieldsService
     editing: EditingService
     maintenance: MaintenanceService
     trash: TrashService
@@ -956,6 +958,7 @@ def build_services(container: Container, settings: Settings | None = None) -> Se
         store,
         metadata=container.metadata,
         rules=change_rules,
+        templates=container.templates,
         text_max=settings.api_max_text,
     )
     trash = TrashService(uow, clock, days=settings.trash_days)
@@ -1055,6 +1058,7 @@ def build_services(container: Container, settings: Settings | None = None) -> Se
         documents=documents,
         inbox=inbox,
         pipeline=pipeline,
+        template_fields=TemplateFieldsService(uow, clock, container.templates),
         editing=EditingService(
             uow,
             clock,
