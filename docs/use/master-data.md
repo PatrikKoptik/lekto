@@ -101,6 +101,12 @@ period. The step **Fields** reads them ([Fields](deciding.md#fields)).
 A required field must be found and pass its check, or the document waits in the inbox. An
 optional one may stay empty, but a value that does not pass makes the document wait too.
 
+A field of any data type can instead be computed from a template: a due date 14 days after the
+document date, a net amount from the gross, a sum running over a series. Lekto then computes it
+on every document and keeps it current; no person, rule or model sets it. For now it is set
+over the API (`assignment` `template` with its `template`):
+[Template fields](../reference/templates.md#template-fields).
+
 The tab lists the fields in their order. Each row starts with the icon of its data type, in that
 type's colour, and shows what belongs in the field. Beside it stand the document types it applies
 to, those with the most documents first: filled where the field is required, outlined where it

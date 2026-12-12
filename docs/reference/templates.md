@@ -6,6 +6,7 @@ Lekto writes some texts from the values of a document. These texts are templates
 - a document type's title pattern;
 - the title a rule sets;
 - the value of a field a rule sets, of any type (see [Setting a field](#setting-a-field));
+- the value of a field Lekto computes (see [Template fields](#template-fields));
 - the reason of a forced review;
 - the body of a webhook with the body `template` (it has to make JSON; see
   [Webhook bodies](#webhook-bodies)).
@@ -25,8 +26,9 @@ The examples below were rendered with `LEKTO_LOCALE_CODE=de` and
 
 ## Values
 
-A template sees the document as the rules leave it, and nothing else: no other documents, no
-attributes of objects, no `include` or `render`.
+A template sees the document as the rules leave it, and nothing else: no other documents (but a
+template field's, see [Template fields](#template-fields)), no attributes of objects, no
+`include` or `render`.
 
 | Value | What it is | Written as |
 | --- | --- | --- |
@@ -115,6 +117,21 @@ Three more filters write in `LEKTO_LOCALE_CODE`:
 | `decimal` | <code>{{ field.stunden &#124; decimal }}</code> | `37,5` |
 | `currency` | <code>{{ field.la_brutto.amount &#124; currency }}</code> | `5.914,00 €` |
 
+Two more reckon with dates, a date's value or a day written as `2026-03-14`:
+
+| Filter | Template | Result |
+| --- | --- | --- |
+| `shift` | <code>{{ document_date &#124; shift: '14 days' }}</code> | `2026-03-28` |
+| | <code>{{ document_date &#124; shift: '-3 months' }}</code> | `2025-12-14` |
+| `end_of` | <code>{{ document_date &#124; end_of: 'quarter' }}</code> | `2026-03-31` |
+| | <code>{{ document_date &#124; shift: '+10 years' &#124; end_of: 'year' }}</code> | `2036-12-31` |
+
+`shift` takes a whole number and `days`, `weeks`, `months` or `years` (`1 day` too), before or
+back with a sign. A month or a year later is the same day there, or the last day of the month
+where it has fewer days (`2026-01-31` plus `1 month` is `2026-02-28`); the last day of a month
+stays the last day (`2026-02-28` plus `1 month` is `2026-03-31`). `end_of` takes `month`,
+`quarter` or `year`. Saving checks a written argument: `shift: '14 tage'` is refused.
+
 The `datetime` format uses the
 [Unicode date patterns](https://unicode.org/reports/tr35/tr35-dates.html#Date_Field_Symbol_Table):
 `d` is the day, `MM` the month as a number, `MMMM` the month's name, `yyyy` the year, and
@@ -138,7 +155,10 @@ optional:
 {{ contact }} {{ field.rechnungsnummer | default: 'ohne Nummer' }}
 ```
 
-A value that is missing tests as false in `{% if %}`, and `default` takes its place.
+A value that is missing tests as false in `{% if %}`, and `default` takes its place. It stays
+missing through every filter: `{{ field.brutto | times: 2 }}` without a gross sets nothing (up to
+0.22 arithmetic counted it as 0, and `date` wrote nothing), and
+`{{ field.brutto | times: 2 | default: 0 }}` writes `0`.
 
 When a template is saved, Lekto checks it: Liquid syntax, known filters, and known values
 (`unknown value field.brutto` if no field has that key).
@@ -180,6 +200,55 @@ read when the rule is saved: `12,50 €` is a fixed amount, `zwölf` is refused.
 editor shows what the field gets from the document you chose. In the rule builder a field
 that is not text has a fixed value or a template; an amount, a period or yes/no given as JSON
 over the API stays a fixed value.
+
+## Template fields
+
+A field whose value Lekto computes from its template (`assignment` `template` over the API)
+gets what the template writes, read as in [Setting a field](#setting-a-field).
+Nothing else sets it: not a person, a rule, many documents at once, the API, MCP or the
+migration. Its template sees the values above, without `steps`, and of other documents:
+
+| Value | What it is |
+| --- | --- |
+| `series.previous` | the document before it in its series (same contact and type, and number where the documents show one), by document date |
+| `related.<type>` | the newest document related to it of the type whose key is `<type>` |
+| `related_list.<type>` | every related document of that type, the newest first, a list |
+
+Each of these other documents has the values of the table above (`series.previous.field.betrag`,
+`related.rechnung.document_date`), without its facts. `<type>` is the type's key, made from its
+name as a field's key is: `Rechnung` is `rechnung`. Relations count either way, only those set
+(not those Lekto suggests). Another document counts only where everyone who reads this one may
+read it as well; otherwise it is missing, as if it were not there. Renaming a type rewrites the
+templates; a type a template reads cannot be deleted.
+
+| Field (type) | Template |
+| --- | --- |
+| Zahlbar bis (date) | <code>{{ document_date &#124; shift: '14 days' }}</code> |
+| Kündbar bis (date) | <code>{{ field.laufzeit.end &#124; shift: '-3 months' &#124; end_of: 'month' }}</code> |
+| Netto (amount) | <code>{{ field.brutto.amount &#124; divided_by: 1.19 &#124; round: 2 }}</code> |
+| Änderung (amount) | <code>{{ field.abschlag.amount &#124; minus: series.previous.field.abschlag.amount }}</code> |
+| Offen (amount) | `{{ related.rechnung.field.betrag }}` |
+| Summe (number) | <code>{{ series.previous.field.summe &#124; default: 0 &#124; plus: field.betrag }}</code> |
+
+Lekto computes it while processing a document, before its rules and again after them, so a rule
+sees the value and what a rule changes counts. When a person changes the document, it is computed
+before the change rules. Afterwards it follows by itself: whenever the document or a document it
+reads changes (a value, the date, contact or type, a relation, the trash, the members of a space),
+in the background, in the order of what they read. A value that changed sends
+`document.updated`; no rule runs for it. Template fields may read each other; one that reads
+itself, through other fields or related documents, is refused when saved, while
+`series.previous` on its own field is no cycle (a running sum, as `Summe` above).
+
+What misses a value, fails or writes what the field cannot read leaves the field empty. A
+required template field computed empty while a document is processed keeps it in the inbox with
+the missing value named; once it is through, it never waits for a template field again.
+
+Switching a field to a template is refused while a rule sets it. Then a job computes it on every
+document it applies to and replaces their values, by empty too;
+`POST /api/v1/fields/{id}/switch-preview` says before how many would change, become empty, or
+had their value from a person. Switched back, the values stay as they are. An admin computes a
+field anew with `POST /api/v1/fields/{id}/recompute`. Deleting a template field deletes its
+values; a field a template field reads cannot be deleted.
 
 ## Examples
 
@@ -249,4 +318,5 @@ JSON, or writes a missing value, is not sent; the webhook's log says why.
 `POST /api/v1/templates/preview` checks a template and renders it with a document the caller may
 read. It also gives that document's values as a template writes them, which is what the template
 editor shows. With `purpose: webhook` it checks a webhook's body template: with the values above,
-as written, and whether it makes JSON.
+as written, and whether it makes JSON. With `purpose: field` it checks a template field's: with
+what the field sees of other documents.

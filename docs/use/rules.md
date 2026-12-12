@@ -98,6 +98,8 @@ inbox. A space's rule never moves a document that lies in another space.
 
 A title, a field's value and a review's reason can be templates, such as
 `{{ contact }} {{ document_type }} {{ document_date }}`: [Templates](../reference/templates.md).
+**Set field** cannot set a field computed from its own template
+([Template fields](../reference/templates.md#template-fields)).
 The **Template editor** shows what a template writes for a **Reference document**. What a
 template writes into a field is read as the field's type has it; what cannot be read sets nothing
 ([Setting a field](../reference/templates.md#setting-a-field)).
