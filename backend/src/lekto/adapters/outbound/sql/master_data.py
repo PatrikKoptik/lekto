@@ -277,6 +277,7 @@ class SqlFieldRepository(SqlNamedRepository[FieldId, FieldDefinition], FieldDefi
                 ),
                 description=row.description,
                 assignment=Assignment(row.assignment),
+                template=row.template,
                 position=row.position,
                 created_at=row.created_at,
                 version=row.version,
@@ -293,6 +294,7 @@ class SqlFieldRepository(SqlNamedRepository[FieldId, FieldDefinition], FieldDefi
             "choices": list(entity.choices),
             "description": entity.description,
             "assignment": entity.assignment.value,
+            "template": entity.template,
             "position": entity.position,
         }
 

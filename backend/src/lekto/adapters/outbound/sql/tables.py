@@ -308,8 +308,11 @@ field_definitions = Table(
     Column("choices", json_type(), nullable=False),
     # What belongs in the field, for the language model.
     Column("description", Text, nullable=True),
-    # `auto` (the language model reads it) or `manual` (set by hand only, `Assignment`).
+    # `auto` (the language model reads it), `manual` (set by hand only) or `template`
+    # (computed from `template`, `Assignment`).
     Column("assignment", Text, nullable=False, server_default=Assignment.AUTO.value),
+    # The template of a field computed from one; null for any other.
+    Column("template", Text, nullable=True),
     # Where it stands among the fields: smaller first, the same by name.
     Column("position", Integer, nullable=False, server_default="0"),
     Column("created_at", UtcDateTime, nullable=False),
