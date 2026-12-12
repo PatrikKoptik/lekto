@@ -52,7 +52,7 @@ from lekto.core.ports.unit_of_work import UnitOfWork
 from lekto.core.services._access import field_definitions
 from lekto.core.services._jobs import document_payload
 from lekto.core.services._templates import document_values
-from lekto.core.services.expected import series_groups
+from lekto.core.services.expected import series_numbers
 
 COMPUTE_JOB = "fields.compute"
 """Compute the template fields of one document (`document`)."""
@@ -231,42 +231,42 @@ def _age(document: Document) -> tuple[date, datetime, str]:
     return age((document.id, document.document_date, document.created_at))
 
 
-async def _series(uow: UnitOfWork, document: Document) -> list[Document]:
-    """The series of `document` (of its contact and type, and number, `expected.series_groups`),
-    oldest first, `document` in it; over every document through processing. Empty for one that
-    is in none (no contact, type or document date)."""
-    if (
-        document.contact_id is None
-        or document.document_type_id is None
-        or document.document_date is None
-    ):
+type _Aged = tuple[DocumentId, date | None, datetime]
+
+
+async def _series(uow: UnitOfWork, document: Document) -> list[_Aged]:
+    """The series of `document` (of its contact and type, and number, `expected.series_numbers`),
+    oldest first (`relations.age`), `document` in it; over every document through processing,
+    read without loading them. Empty for one that is in none (no contact, type or document
+    date)."""
+    contact, kind, day = document.contact_id, document.document_type_id, document.document_date
+    if contact is None or kind is None or day is None:
         return []
     wanted = DocumentFilter(
         lanes=frozenset(Lane),
         dated=True,
-        contacts=frozenset({document.contact_id}),
-        document_types=frozenset({document.document_type_id}),
+        contacts=frozenset({contact}),
+        document_types=frozenset({kind}),
     )
-    documents = {item.id: item for item in await uow.documents.query(wanted, limit=MAX_SERIES)}
-    documents[document.id] = document
-    facts = await uow.document_facts.of_documents(list(documents))
-    for items in series_groups(list(documents.values()), facts).values():
-        if any(item.id == document.id for item in items):
-            return sorted((documents[item.id] for item in items), key=_age)
-    return []
+    aged = {item[0]: item for item in await uow.documents.ages(wanted, limit=MAX_SERIES)}
+    aged[document.id] = (document.id, day, document.created_at)
+    facts = await uow.document_facts.of_documents(list(aged))
+    numbers = series_numbers([(id, contact, kind) for id in aged], facts)
+    mine = numbers[document.id]
+    return sorted((item for id, item in aged.items() if numbers[id] == mine), key=age)
 
 
 async def previous_in_series(uow: UnitOfWork, document: Document) -> Document | None:
     """The document before `document` in its series (`_series`)."""
-    series = await _series(uow, document)
-    at = next((index for index, item in enumerate(series) if item.id == document.id), 0)
-    return series[at - 1] if at > 0 else None
+    series = [item[0] for item in await _series(uow, document)]
+    at = series.index(document.id) if document.id in series else 0
+    return await uow.documents.find(series[at - 1]) if at > 0 else None
 
 
-async def next_in_series(uow: UnitOfWork, document: Document) -> Document | None:
+async def next_in_series(uow: UnitOfWork, document: Document) -> DocumentId | None:
     """The document after `document` in its series (`_series`): the one whose previous it is."""
-    series = await _series(uow, document)
-    at = next((index for index, item in enumerate(series) if item.id == document.id), None)
+    series = [item[0] for item in await _series(uow, document)]
+    at = series.index(document.id) if document.id in series else None
     return series[at + 1] if at is not None and at + 1 < len(series) else None
 
 
@@ -385,8 +385,8 @@ async def follow_old_series(
     if not any(read.series for read in reading(templates, computed).values()):
         return
     following = await next_in_series(uow, before)
-    if following is not None and following.id != after.id:
-        await queue_compute(uow, following.id, now)
+    if following is not None and following != after.id:
+        await queue_compute(uow, following, now)
 
 
 async def has_template_fields(uow: UnitOfWork) -> bool:
@@ -420,7 +420,7 @@ async def dependents(
     ):
         following = await next_in_series(uow, document)
         if following is not None:
-            found.append(following.id)
+            found.append(following)
     by_types = [item for item in computed if read[item.id].types]
     if by_types:
         relations = [

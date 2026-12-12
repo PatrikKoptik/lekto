@@ -236,6 +236,20 @@ class SqlDocumentRepository(SqlRepository[DocumentId, Document], DocumentReposit
     ) -> list[Document]:
         return await self._query(None, filter, order=order, after=after, limit=limit, offset=offset)
 
+    async def ages(
+        self, filter: DocumentFilter, *, limit: int
+    ) -> list[tuple[DocumentId, date | None, datetime]]:
+        documents = t.documents
+        statement = (
+            select(documents.c.id, documents.c.document_date, documents.c.created_at)
+            .where(*_criteria(None, filter))
+            .limit(limit)
+        )
+        return [
+            (DocumentId(row.id), row.document_date, row.created_at)
+            for row in (await self._tx.read(statement)).all()
+        ]
+
     async def count(self, filter: DocumentFilter, user: UserId | None) -> int:
         statement = select(func.count()).select_from(t.documents).where(*_criteria(user, filter))
         return int((await self._tx.read(statement)).scalar_one())

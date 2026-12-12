@@ -1960,6 +1960,15 @@ class UnitOfWorkContract:
             dated = await uow.documents.query(DocumentFilter(dated=True), limit=9)
             assert [item.id for item in dated] == [full.id]
             assert len(await uow.documents.query(DocumentFilter(), limit=9)) == 4
+            # Where they stand in time, read without them.
+            aged = await uow.documents.ages(DocumentFilter(dated=True), limit=9)
+            assert aged == [(full.id, date(2026, 3, 1), full.created_at)]
+            everyone = await uow.documents.ages(DocumentFilter(), limit=9)
+            assert sorted(everyone) == sorted(
+                (item.id, item.document_date, item.created_at)
+                for item in (full, no_date, no_type, bare)
+            )
+            assert len(await uow.documents.ages(DocumentFilter(), limit=2)) == 2
 
     async def test_decided_spaces(self, uow_factory: UnitOfWorkFactory) -> None:
         """When a person decided a document's space is kept; such documents are labelled (the

@@ -779,6 +779,12 @@ class MemoryDocumentRepository(MemoryRepository[DocumentId, Document], DocumentR
             offset=offset,
         )
 
+    async def ages(
+        self, filter: DocumentFilter, *, limit: int
+    ) -> list[tuple[DocumentId, date | None, datetime]]:
+        found = await self._matching(filter, None)
+        return [(item.id, item.document_date, item.created_at) for item in found[:limit]]
+
     async def _matching(self, filter: DocumentFilter, user: UserId | None) -> list[Document]:
         documents = (
             [_copy(row) for row in self._all()] if user is None else await self._visible_to(user)

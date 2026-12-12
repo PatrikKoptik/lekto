@@ -800,6 +800,14 @@ class DocumentRepository(Repository[DocumentId, Document], Protocol):
         """As `query_visible`, over every document (for admins)."""
         ...
 
+    async def ages(
+        self, filter: DocumentFilter, *, limit: int
+    ) -> list[tuple[DocumentId, date | None, datetime]]:
+        """Where the documents `filter` matches stand in time (`relations.age`): each one's id,
+        document date and when it came in, at most `limit`, over every document (as `query`),
+        in no order; read without the documents (a series a template field reads)."""
+        ...
+
     async def count(self, filter: DocumentFilter, user: UserId | None) -> int:
         """How many documents match `filter` that the user may read (as `query_visible`;
         None: every document)."""
