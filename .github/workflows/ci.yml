@@ -37,6 +37,8 @@ jobs:
   # for changes below web/; on main only when its lock file changed, and then writes the pnpm
   # cache. `e2e` runs for changes below web/ and of the backend's code (backend/src/); pull
   # requests only.
+  # A change of documentation only (Markdown but the test data's, the documentation site) runs
+  # `guards` instead, and `docs` when the site changed; on main nothing.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -52,6 +54,8 @@ jobs:
       examples: ${{ steps.diff.outputs.examples }}
       yaml: ${{ steps.diff.outputs.yaml }}
       docs: ${{ steps.diff.outputs.docs }}
+      guards: ${{ steps.diff.outputs.guards }}
+      guards_web: ${{ steps.diff.outputs.guards_web }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,6 +121,23 @@ jobs:
             [ "$files" = ALL ] || echo "$files" | grep -v '\.md$' \
               | grep -vE "$not_in_image" | grep -qE "$runtime|$lock"
           }
+          # Documentation only: Markdown files but the test data's (the evaluation's documents, the
+          # tests' samples, the examples), the documentation site.
+          prose='\.md$|^docs/|^docs-site/|^zensical\.toml$'
+          data='^(backend/evaluation|backend/tests|examples)/'
+          only_prose() {
+            [ "$files" != ALL ] && [ -n "$files" ] \
+              && ! echo "$files" | grep -vE "$prose" | grep -q . \
+              && ! echo "$files" | grep -qE "$data"
+          }
+          if only_prose; then
+            if [ "$EVENT" != push ]; then
+              echo "guards=true" >> "$GITHUB_OUTPUT"
+              matches '^web/' && echo "guards_web=true" >> "$GITHUB_OUTPUT"
+              matches "$docs" && echo "docs=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
           if [ "$EVENT" = push ]; then
             matches "$lock|$ci" && echo "backend=true" >> "$GITHUB_OUTPUT"
             matches "$image|$lock" && echo "devcontainer=true" >> "$GITHUB_OUTPUT"
@@ -331,6 +352,56 @@ jobs:
           enable-cache: false
       - run: uv run --project backend --locked --only-group dev zensical build --strict
       - run: python3 .github/scripts/docs_headers.py site
+
+  # Documentation only (`changes`): the tests that read Markdown and the documentation site
+  # instead of the whole suites. The backend's: the pages, their links and redirects, the texts of
+  # the web UI and the variables they name, the links to them from Compose files and READMEs
+  # (test_docs, test_settings), no who and when in any file (test_who_and_when), the outbound
+  # adapters' README (test_outbound_adapters), the MCP page (test_guards). The web UI's, when a
+  # Markdown file below web/ changed: Prettier over its Markdown files and the rules of DESIGN.md
+  # and COMPONENTS.md (design-system.test.ts).
+  guards:
+    needs: changes
+    if: needs.changes.outputs.guards == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+        working-directory: backend
+      - run: >-
+          uv run pytest -m unit -n logical
+          tests/unit/test_docs.py tests/unit/test_settings.py tests/unit/test_who_and_when.py
+          tests/unit/test_outbound_adapters.py tests/unit/adapters/mcp/test_guards.py
+        working-directory: backend
+      - if: needs.changes.outputs.guards_web == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - if: needs.changes.outputs.guards_web == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - id: store
+        if: needs.changes.outputs.guards_web == 'true'
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+        working-directory: web
+      - if: needs.changes.outputs.guards_web == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: pnpm-${{ hashFiles('web/pnpm-lock.yaml') }}
+      - if: needs.changes.outputs.guards_web == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec prettier --check '**/*.md'
+          pnpm exec vitest run tests/design-system.test.ts
+        working-directory: web
 
   # The web UI, in four parts side by side: lint and format; types, the generated API client
   # against web/openapi.json and the build; the unit tests (Vitest in jsdom) in two halves
@@ -697,6 +768,7 @@ jobs:
       - examples
       - yaml
       - docs
+      - guards
       - web
       - e2e
       - integration
