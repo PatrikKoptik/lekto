@@ -78,8 +78,11 @@ _MAX_NUMBER = 10**MAX_RESULT
 
 class _Bounded:
     """A filter whose result stops the render once it is larger than `MAX_RESULT`. `before` looks
-    at the arguments of a filter that multiplies in a single call, before it runs. Everything else
-    of the filter (`with_context`, `with_environment`) is the filter's own."""
+    at the arguments of a filter that multiplies in a single call, before it runs. A missing value
+    it is given (but to `default`), as the value or an argument, stays missing: writing it fails
+    the render, `default` and `{% if %}` take its place (Liquid's arithmetic would count it as
+    0, `date` write nothing). Everything else of the filter (`with_context`, `with_environment`)
+    is the filter's own."""
 
     def __init__(
         self, name: str, inner: Callable[..., object], before: _Before | None = None
@@ -92,6 +95,10 @@ class _Bounded:
         return getattr(self._inner, attribute)
 
     def __call__(self, left: object, *args: Any, **kwargs: Any) -> object:
+        if self._name not in _TAKES_MISSING:
+            for value in (left, *args, *kwargs.values()):
+                if isinstance(value, Undefined):
+                    return value
         if self._before is not None:
             self._before(self._name, left, *args)
         result = self._inner(left, *args, **kwargs)
@@ -100,6 +107,9 @@ class _Bounded:
 
 
 type _Before = Callable[..., None]
+
+_TAKES_MISSING = frozenset({"default"})
+"""The filters a missing value is given to as it is."""
 
 
 def _check_result(name: str, result: object) -> None:
@@ -200,8 +210,6 @@ class _Shift:
     name = "shift"
 
     def __call__(self, left: object, by: object = None) -> object:
-        if isinstance(left, Undefined):
-            return left
         shift, day = _shifted(self.name, by), _day(self.name, left)
         try:
             return shift.of(day)
@@ -216,8 +224,6 @@ class _EndOf:
     name = "end_of"
 
     def __call__(self, left: object, period: object = None) -> object:
-        if isinstance(left, Undefined):
-            return left
         return end_of(_day(self.name, left), _end(self.name, period))
 
 

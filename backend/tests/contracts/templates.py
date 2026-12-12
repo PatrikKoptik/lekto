@@ -129,6 +129,24 @@ class TemplateRendererContract:
         with pytest.raises(MissingValueError):
             render("{{ owner }}", VALUES)
 
+    @pytest.mark.parametrize(
+        "filters",
+        ["times: 2", "plus: 1", "divided_by: 1.19 | round: 2", "currency", "date: '%Y'", "upcase"],
+    )
+    def test_a_missing_value_stays_missing_through_filters(
+        self, template_renderer: TemplateRenderer, filters: str
+    ) -> None:
+        """Arithmetic counts no missing value as 0, `date` writes none as nothing."""
+        render = template_renderer.render
+        with pytest.raises(MissingValueError) as raised:
+            render(f"{{{{ field.brutto | {filters} }}}}", VALUES)
+        assert raised.value.path == "field.brutto"
+        assert render(f"{{{{ field.brutto | {filters} | default: '-' }}}}", VALUES) == "-"
+        tested = f"{{% assign x = field.brutto | {filters} %}}{{% if x %}}x{{% endif %}}"
+        assert render(tested, VALUES) == ""
+        with pytest.raises(MissingValueError):
+            render("{{ field.netto | times: field.brutto }}", VALUES)
+
     def test_tells_which_values_a_template_uses(self, template_renderer: TemplateRenderer) -> None:
         used = template_renderer.check(
             "{{ contact }}{% for tag in tags %}{{ tag }}{% endfor %}"
