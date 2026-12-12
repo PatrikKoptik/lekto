@@ -87,9 +87,11 @@ def align(
     *,
     parents: Mapping[str, str | None],
     types: Mapping[str, str],
+    computed: frozenset[str] = frozenset(),
 ) -> Alignment:
     """What to change so that Lekto has the plan's values where it still has the migration's.
-    `parents`: the tag above each tag; `types`: the data type of each field."""
+    `parents`: the tag above each tag; `types`: the data type of each field; `computed`: the
+    fields Lekto computes from a template, which nothing else sets: left as they are."""
     result = Alignment(applied={**base, "fields": dict(base.get("fields") or {})})
     for key in SCALARS:
         wanted = want.get(key)
@@ -107,7 +109,7 @@ def align(
         else:
             result.differences.append(Difference(key, have, wanted, KEPT))
     _tags(base, now, want, parents, result)
-    _fields(base, now, want, types, result)
+    _fields(base, now, want, types, result, computed)
     space, before, wanted_space = now.get("space_id"), base.get("space_id"), want.get("space_id")
     if wanted_space is not None and space == wanted_space:
         result.applied["space_id"] = wanted_space
@@ -150,12 +152,13 @@ def _fields(
     want: Mapping[str, Any],
     types: Mapping[str, str],
     result: Alignment,
+    computed: frozenset[str],
 ) -> None:
     have, had = now.get("fields") or {}, base.get("fields") or {}
     wanted = want.get("fields") or {}
     changes: dict[str, Any] = {}
     applied = result.applied["fields"]
-    for field_id in sorted(set(wanted) | set(had)):
+    for field_id in sorted((set(wanted) | set(had)) - computed):
         data_type = types.get(field_id, "text")
         value, before, target = have.get(field_id), had.get(field_id), wanted.get(field_id)
         if same_value(value, target, data_type):

@@ -24,6 +24,9 @@ class Basis:
             str(tag["id"]): tag.get("parent_id") for tag in directory.tags["document"].values()
         }
         self._types = {str(f["id"]): str(f.get("data_type")) for f in directory.fields.values()}
+        self._computed = frozenset(
+            str(f["id"]) for f in directory.fields.values() if f.get("assignment") == "template"
+        )
 
     def want(self, resolved: Resolved) -> dict[str, Any]:
         """What the plan wants of the document, in the space it goes to."""
@@ -58,4 +61,5 @@ class Basis:
             self.want(resolved),
             parents=self._parents,
             types=self._types,
+            computed=self._computed,
         )

@@ -299,3 +299,15 @@ def test_a_mail_is_taken_over() -> None:
 )
 def test_the_kind_of_a_file(head: bytes, kind: str | None) -> None:
     assert kind_of(head) == kind
+
+
+def test_a_field_lekto_computes_gets_no_value(world: World) -> None:
+    world.directory.add(
+        "field",
+        {"id": "f", "name": "Count", "data_type": "number", "assignment": "template"},
+    )
+    ten = world.expect(10)
+    assert "Count" not in ten.fields
+    assert "'Count' is computed from its template in Lekto: its value is not taken over" in (
+        ten.notes
+    )
