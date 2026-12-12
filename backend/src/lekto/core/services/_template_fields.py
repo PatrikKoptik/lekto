@@ -1,0 +1,335 @@
+"""Template fields in the services (`domain.template_fields`): their templates checked when a
+field is saved, what reads a field or a document type, renaming, and computing the template
+fields of a document with what it sees of other documents.
+
+Another document counts only if every reader of the document may read it: it lies in the same
+space, or moving it from its space into the document's would show it to nobody more
+(`Space.widens`); else the template does not see it, as if it were not there. The series is
+derived over every document (not one person's reach), then the same bound holds for the one
+before (`.knowledge/plans/template-fields.md`, decision 10)."""
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime
+
+from lekto.core.domain.documents import Document, DocumentChanges
+from lekto.core.domain.errors import ValidationError
+from lekto.core.domain.fields import FieldDefinition
+from lekto.core.domain.ids import (
+    ContactId,
+    DocumentId,
+    DocumentTypeId,
+    FieldId,
+    SpaceId,
+    TagId,
+    UserId,
+)
+from lekto.core.domain.json_value import JsonObject
+from lekto.core.domain.master_data import Contact, DocumentType
+from lekto.core.domain.pipeline import Lane
+from lekto.core.domain.reasons import ReasonCode, because
+from lekto.core.domain.relations import RelationState, age
+from lekto.core.domain.spaces import Space, space_label
+from lekto.core.domain.template_fields import (
+    PREVIOUS,
+    RELATED,
+    RELATED_LIST,
+    SERIES,
+    Computed,
+    Reads,
+    compute,
+    cycle,
+    reads,
+    type_keys,
+    unknown_reads,
+)
+from lekto.core.domain.templates import TemplateValue, template_values
+from lekto.core.domain.users import User
+from lekto.core.ports.repository import DocumentFilter
+from lekto.core.ports.templates import TemplateRenderer
+from lekto.core.ports.unit_of_work import UnitOfWork
+from lekto.core.services._access import field_definitions
+from lekto.core.services._jobs import document_payload
+from lekto.core.services._templates import document_values
+from lekto.core.services.expected import series_groups
+
+COMPUTE_JOB = "fields.compute"
+"""Compute the template fields of one document (`document`)."""
+FOLLOW_JOB = "fields.follow"
+"""A document changed (`document`): compute its template fields and queue `COMPUTE_JOB` for the
+documents whose template fields read it."""
+RECOMPUTE_JOB = "fields.recompute"
+"""Queue `COMPUTE_JOB` for every document of a field's types (`field`), or for the documents of
+a space and those related to them (`space`), whose members changed."""
+
+
+async def queue_compute(uow: UnitOfWork, document: DocumentId, now: datetime) -> None:
+    """A `COMPUTE_JOB` for the document, once while one waits."""
+    await uow.jobs.enqueue(
+        COMPUTE_JOB, document_payload(document), run_at=now, coalesce_key=f"{document}:fields"
+    )
+
+
+async def queue_follow(uow: UnitOfWork, document: DocumentId, now: datetime) -> None:
+    """A `FOLLOW_JOB` for the document, once while one waits."""
+    await uow.jobs.enqueue(
+        FOLLOW_JOB, document_payload(document), run_at=now, coalesce_key=f"{document}:follow"
+    )
+
+
+async def queue_recompute(
+    uow: UnitOfWork, now: datetime, *, field: FieldId | None = None, space: SpaceId | None = None
+) -> None:
+    """A `RECOMPUTE_JOB` for a field's documents or a space's, once while one waits."""
+    payload: JsonObject = {"field": str(field)} if field is not None else {"space": str(space)}
+    key = f"field:{field}" if field is not None else f"space:{space}"
+    await uow.jobs.enqueue(RECOMPUTE_JOB, payload, run_at=now, coalesce_key=f"{key}:recompute")
+
+
+MAX_SERIES = 10_000
+"""The documents of one contact and type looked at for the one before in a series."""
+
+
+def reading(
+    templates: TemplateRenderer, definitions: Iterable[FieldDefinition]
+) -> dict[FieldId, Reads]:
+    """What each template field's template reads; one that no longer checks (saved before a
+    rule changed) reads nothing it names."""
+    found: dict[FieldId, Reads] = {}
+    for definition in definitions:
+        if definition.template is None:
+            continue
+        try:
+            paths = templates.check(definition.template)
+        except ValidationError:
+            paths = frozenset()
+        found[definition.id] = reads(definition.template, paths)
+    return found
+
+
+async def check_templates(
+    uow: UnitOfWork,
+    templates: TemplateRenderer,
+    definitions: Mapping[FieldId, FieldDefinition],
+    changed: FieldDefinition,
+) -> None:
+    """Refuse the template of `changed` (among `definitions`, as they will be) if it is no
+    template, names what a template field cannot read, or closes a cycle with the others.
+    ValidationError naming what."""
+    names = {item.id: item.name for item in await uow.document_types.list_all()}
+    keys = type_keys(names)
+    if changed.template is not None:
+        paths = templates.check(changed.template)
+        field_keys = {item.key for item in definitions.values()}
+        unknown = unknown_reads(paths, field_keys, set(keys.values()))
+        if unknown:
+            raise ValidationError(because(ReasonCode.TEMPLATE_UNKNOWN_VALUE, value=unknown[0]))
+    found = cycle(list(definitions.values()), reading(templates, definitions.values()), keys)
+    if found:
+        raise ValidationError(
+            because(ReasonCode.TEMPLATE_FIELDS_CYCLE, fields=[item.name for item in found])
+        )
+
+
+def _named(key: str) -> str:
+    return rf"(?:\.{re.escape(key)}(?!\w)|\[(['\"]){re.escape(key)}\1\])"
+
+
+def field_readers(definitions: Iterable[FieldDefinition], key: str) -> list[FieldDefinition]:
+    """The template fields whose template names the field `key`, on any document (as written:
+    also on `series.previous`, in a loop over `related_list`), but the field itself."""
+    named = re.compile(rf"(?<!\w)field{_named(key)}")
+    return [
+        item
+        for item in definitions
+        if item.template is not None and item.key != key and named.search(item.template)
+    ]
+
+
+def type_readers(definitions: Iterable[FieldDefinition], key: str) -> list[FieldDefinition]:
+    """The template fields whose template reads the documents of the type `key` through
+    `related` or `related_list`."""
+    named = re.compile(rf"(?<!\w)(?:{RELATED}|{RELATED_LIST}){_named(key)}")
+    return [item for item in definitions if item.template and named.search(item.template)]
+
+
+def rename_field(template: str, old: str, new: str) -> str:
+    """`template` with the field `old` written `new`, on any document (`field.<old>`,
+    `related.x.field.<old>`, `item.field["<old>"]`); a key that only begins the same stays."""
+    return re.sub(rf"(?<!\w)field{_named(old)}", f"field.{new}", template)
+
+
+def rename_type(template: str, old: str, new: str) -> str:
+    """`template` with the documents of the type `old` read as those of `new`
+    (`related.<old>`, `related_list.<old>`)."""
+    return re.sub(rf"(?<!\w)({RELATED}|{RELATED_LIST}){_named(old)}", rf"\1.{new}", template)
+
+
+@dataclass
+class _Seen:
+    """What a template sees of other documents, the names looked up once."""
+
+    uow: UnitOfWork
+    definitions: Sequence[FieldDefinition]
+    types: dict[DocumentTypeId, DocumentType] = field(default_factory=dict)
+    spaces: dict[SpaceId, Space] = field(default_factory=dict)
+    users: dict[UserId, User] = field(default_factory=dict)
+    tags: dict[TagId, str] = field(default_factory=dict)
+    contacts: dict[ContactId, Contact | None] = field(default_factory=dict)
+
+    async def load(self) -> None:
+        self.types = {item.id: item for item in await self.uow.document_types.list_all()}
+        self.spaces = {item.id: item for item in await self.uow.spaces.list_all()}
+        self.users = {item.id: item for item in await self.uow.users.list_all()}
+        self.tags = {item.id: item.name for item in await self.uow.tags.list_all()}
+
+    def counts(self, other: Document, document: Document) -> bool:
+        """Whether every reader of `document` may read `other`."""
+        if other.space_id == document.space_id:
+            return True
+        there, here = self.spaces.get(other.space_id), self.spaces.get(document.space_id)
+        return there is not None and here is not None and not there.widens(here)
+
+    async def values(self, document: Document) -> dict[str, TemplateValue]:
+        """`document` as a template field's template sees another document: its values, its
+        facts left out."""
+        contact = await self._contact(document.contact_id)
+        kind = (
+            None if document.document_type_id is None else self.types.get(document.document_type_id)
+        )
+        space = self.spaces.get(document.space_id)
+        uploader = None if document.uploaded_by is None else self.users.get(document.uploaded_by)
+        people = {id: user.label for id, user in self.users.items()}
+        return template_values(
+            document,
+            contact=None if contact is None else contact.name,
+            document_type=None if kind is None else kind.name,
+            space=None if space is None else space_label(space, people),
+            uploaded_by=None if uploader is None else uploader.label,
+            tags=[self.tags[id] for id in document.tag_ids if id in self.tags],
+            document_date=document.document_date,
+            fields=[(item, document.fields.get(item.id)) for item in self.definitions],
+            contact_groups=[
+                self.tags[id] for id in (contact.group_ids if contact else ()) if id in self.tags
+            ],
+            document_type_groups=[
+                self.tags[id] for id in (kind.group_ids if kind else ()) if id in self.tags
+            ],
+            topic=self.tags.get(document.topic_id) if document.topic_id is not None else None,
+        )
+
+    async def _contact(self, id: ContactId | None) -> Contact | None:
+        if id is None:
+            return None
+        if id not in self.contacts:
+            self.contacts[id] = await self.uow.contacts.find(id)
+        return self.contacts[id]
+
+
+def _age(document: Document) -> tuple[date, datetime, str]:
+    return age((document.id, document.document_date, document.created_at))
+
+
+async def previous_in_series(uow: UnitOfWork, document: Document) -> Document | None:
+    """The document before `document` in its series: of its contact and type (and number,
+    `expected.series_groups`), dated before it; over every document through processing."""
+    if (
+        document.contact_id is None
+        or document.document_type_id is None
+        or document.document_date is None
+    ):
+        return None
+    wanted = DocumentFilter(
+        lanes=frozenset(Lane),
+        dated=True,
+        contacts=frozenset({document.contact_id}),
+        document_types=frozenset({document.document_type_id}),
+    )
+    documents = {item.id: item for item in await uow.documents.query(wanted, limit=MAX_SERIES)}
+    documents[document.id] = document
+    facts = await uow.document_facts.of_documents(list(documents))
+    for items in series_groups(list(documents.values()), facts).values():
+        if all(item.id != document.id for item in items):
+            continue
+        ordered = sorted((documents[item.id] for item in items), key=_age)
+        at = next(index for index, item in enumerate(ordered) if item.id == document.id)
+        return ordered[at - 1] if at > 0 else None
+    return None
+
+
+async def related_by_type(
+    uow: UnitOfWork, document: Document, seen: _Seen, keys: Mapping[DocumentTypeId, str]
+) -> dict[str, list[Document]]:
+    """The documents set as related to `document`, either way, that every reader of it may read,
+    by the key of their type, the newest first."""
+    relations = [
+        item
+        for item in await uow.document_relations.of_document(document.id)
+        if item.state is RelationState.SET
+    ]
+    others = await uow.documents.find_many([item.other(document.id) for item in relations])
+    grouped: dict[str, list[Document]] = {}
+    for other in others.values():
+        key = None if other.document_type_id is None else keys.get(other.document_type_id)
+        if key is not None and seen.counts(other, document):
+            grouped.setdefault(key, []).append(other)
+    for items in grouped.values():
+        items.sort(key=_age, reverse=True)
+    return grouped
+
+
+async def compute_document(
+    uow: UnitOfWork,
+    templates: TemplateRenderer,
+    document: Document,
+    now: datetime,
+    *,
+    definitions: Mapping[FieldId, FieldDefinition] | None = None,
+) -> Computed | None:
+    """Compute the template fields of `document` and write those whose value changed
+    (`document.updated`); None if none applies to it."""
+    definitions = definitions if definitions is not None else await field_definitions(uow)
+    applying = [
+        item
+        for item in definitions.values()
+        if item.is_computed and item.applies_to(document.document_type_id)
+    ]
+    if not applying:
+        return None
+    read = reading(templates, applying)
+    values = await document_values(uow, document, document.document_type_id, definitions.values())
+    wanted = [read[item.id] for item in applying]
+    if any(item.others for item in wanted):
+        seen = _Seen(uow, list(definitions.values()))
+        await seen.load()
+        if any(item.series for item in wanted):
+            previous = await previous_in_series(uow, document)
+            if previous is not None and seen.counts(previous, document):
+                values[SERIES] = {PREVIOUS: await seen.values(previous)}
+        if any(item.types for item in wanted):
+            keys = type_keys({id: kind.name for id, kind in seen.types.items()})
+            grouped = await related_by_type(uow, document, seen, keys)
+            if grouped:
+                values[RELATED] = {
+                    key: await seen.values(items[0]) for key, items in grouped.items()
+                }
+                values[RELATED_LIST] = {
+                    key: [await seen.values(item) for item in items]
+                    for key, items in grouped.items()
+                }
+    computed = compute(
+        list(definitions.values()),
+        read,
+        document.document_type_id,
+        values,
+        templates.render,
+        templates.writing,
+        received=document.created_at.date(),
+    )
+    changes = {
+        id: value for id, value in computed.values.items() if document.fields.get(id) != value
+    }
+    if changes:
+        document.apply_changes(DocumentChanges(fields=changes), definitions, now)
+    return computed

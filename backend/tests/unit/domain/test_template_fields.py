@@ -11,7 +11,7 @@ import pytest
 from lekto.adapters.outbound.liquid import LiquidTemplateRenderer
 from lekto.core.domain.errors import ValidationError
 from lekto.core.domain.fields import FieldDefinition, FieldType, Money
-from lekto.core.domain.ids import DocumentTypeId, new_id
+from lekto.core.domain.ids import DocumentTypeId, FieldId, new_id
 from lekto.core.domain.master_data import Assignment, Tag, TagScope
 from lekto.core.domain.reasons import ReasonCode
 from lekto.core.domain.template_fields import (
@@ -22,6 +22,7 @@ from lekto.core.domain.template_fields import (
     reads,
     unknown_reads,
 )
+from lekto.core.domain.templates import TemplateValue
 from tests import builders
 
 RENDERER = LiquidTemplateRenderer(locale="de", currency="EUR")
@@ -46,7 +47,7 @@ def field(
     )
 
 
-def reading(*fields: FieldDefinition) -> dict:
+def reading(*fields: FieldDefinition) -> dict[FieldId, Reads]:
     return {
         item.id: reads(item.template, RENDERER.check(item.template))
         for item in fields
@@ -154,7 +155,7 @@ def test_computing() -> None:
     nothing = field("Leer", "{% if false %}1{% endif %}", FieldType.NUMBER)
     typed = field("Nur Mahnung", "{{ title }}", FieldType.TEXT, frozenset({REMINDER}))
     fields = [gross, net, due, later, words, nothing, typed]
-    values = {
+    values: dict[str, TemplateValue] = {
         "title": "Rechnung 11/2026",
         "document_date": date(2026, 11, 11),
         "field": {"brutto": Money(Decimal("119.00"), "EUR")},

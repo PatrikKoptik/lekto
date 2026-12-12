@@ -873,6 +873,10 @@ def check_fields(
                     require_known_currency(field, compared, value)
     for index, action in enumerate(definition.actions):
         if isinstance(action, SetField):
+            computed = definitions.get(action.field_id)
+            if computed is not None and computed.is_computed:
+                # Kept with its code (`_at` writes the place into the text only).
+                raise ValidationError(because(ReasonCode.FIELD_IS_TEMPLATE, name=computed.name))
             with _at(f"actions[{index}]"):
                 field = _field(definitions, action.field_id)
                 if not is_template(field, action.value):
