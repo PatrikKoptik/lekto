@@ -282,6 +282,38 @@ describe('DocumentForm', () => {
 		expect(masterDataDialogs.request).toMatchObject({ kind: 'fields', item: DUE });
 	});
 
+	it('never sends a field Lekto computes, also when it was computed anew while editing', async () => {
+		const DUE = '0199a6c4-0000-7000-8000-0000000000f9';
+		const due = fieldOf({
+			id: DUE,
+			name: 'Zahlbar bis',
+			key: 'zahlbar_bis',
+			data_type: 'date',
+			document_type_ids: [INVOICE],
+			assignment: 'template',
+			template: "{{ document_date | shift: '14 days' }}"
+		});
+		const before = {
+			...documentOf('completed', 'green'),
+			fields: { [NUMBER]: 'R-2026-03-1182', [DUE]: '2026-03-26' }
+		};
+		const withDue = { ...lookup, fields: [...lookup.fields, due] };
+		const { rerender } = render(
+			DocumentForm,
+			props({ document: before, lookup: withDue, review: null })
+		);
+		const note = globalThis.document.getElementById(`field-${NOTE}`) as HTMLInputElement;
+		await userEvent.type(note, 'Bitte prüfen');
+		// Another change computed it anew meanwhile: the form shows that, and sends only the note.
+		const after = { ...before, fields: { ...before.fields, [DUE]: '2026-04-09' } };
+		await rerender(props({ document: after, lookup: withDue, review: null }));
+		const locked = screen.getByRole('button', { name: /Zahlbar bis/ });
+		expect(locked.textContent).toContain(formatDate('2026-04-09'));
+		await userEvent.click(screen.getByRole('button', { name: m.edit_review() }));
+		const sent = await fetchMock.mock.calls[0][0].json();
+		expect(sent).toEqual({ fields: { [NOTE]: 'Bitte prüfen' } });
+	});
+
 	it('links from the contact to the facts of the document, when there are any', () => {
 		const counts = { evidence: 2, unknown: 0, codes: 1 };
 		render(DocumentForm, props({ factCounts: counts, factsHref: '/documents/d/content' }));

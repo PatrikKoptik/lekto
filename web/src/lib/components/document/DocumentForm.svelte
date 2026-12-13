@@ -250,8 +250,9 @@
 
 	function assign(key: string, value: ReviewValue) {
 		const id = fieldId(key);
-		if (id !== null) values[id] = value as InputValue;
-		else if (key === 'contact') chooseContact(value as string);
+		if (id !== null) {
+			if (fieldOf(key)?.assignment !== 'template') values[id] = value as InputValue;
+		} else if (key === 'contact') chooseContact(value as string);
 		else if (key === 'topic') topic = value as string;
 		else if (key === 'document_type') documentType = value as string;
 		else if (key === 'document_date') date = value as string;
@@ -267,8 +268,11 @@
 		topic = document.topic_id ?? '';
 		documentType = document.document_type_id ?? '';
 		tags = [...document.tag_ids];
+		// A template field is Lekto's: the form shows it as stored and holds no value of it.
 		values = Object.fromEntries(
-			lookup.fields.map((field) => [field.id, toInput(field.data_type, document.fields[field.id])])
+			lookup.fields
+				.filter((field) => field.assignment !== 'template')
+				.map((field) => [field.id, toInput(field.data_type, document.fields[field.id])])
 		);
 		spaceChoice = '';
 		otherSpace = '';
@@ -435,6 +439,7 @@
 		}
 		const changed: Record<string, ApiValue | null> = {};
 		for (const field of shown) {
+			if (field.assignment === 'template') continue;
 			const value = toApi(field.data_type, values[field.id]);
 			if (!sameValue(value, document.fields[field.id])) changed[field.id] = value;
 		}
@@ -639,6 +644,7 @@
 	/** The field's value as the form holds it now, in the form of the API. */
 	function current(key: string): ApiValue | string[] | null {
 		const field = fieldOf(key);
+		if (field?.assignment === 'template') return stored(key);
 		if (field) return toApi(field.data_type, values[field.id]);
 		if (key === 'contact') return contact || null;
 		if (key === 'topic') return topic || null;
