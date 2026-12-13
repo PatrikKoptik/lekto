@@ -51,6 +51,9 @@
 	$effect(() => {
 		if (!open) return;
 		const [document, template, key] = [documentId, field.template ?? '', `field:${field.id}`];
+		// What an earlier opening found stays out of sight until this one has its own.
+		preview = null;
+		last = null;
 		let current = true;
 		void unwrap(
 			api.POST('/api/v1/templates/preview', {
