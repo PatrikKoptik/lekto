@@ -1321,6 +1321,7 @@
 	"field_recompute_title": "„{name}“ neu berechnen?",
 	"field_recompute_text": "Ein Job rechnet den Wert in allen {count} Dokumenten der Typen neu. Lekto tut das sonst von selbst, wenn sich eine Eingabe ändert.",
 	"field_recompute_text_one": "Ein Job rechnet den Wert in dem einen Dokument der Typen neu. Lekto tut das sonst von selbst, wenn sich eine Eingabe ändert.",
+	"field_recompute_text_some": "Ein Job rechnet den Wert in allen Dokumenten der Typen neu. Lekto tut das sonst von selbst, wenn sich eine Eingabe ändert.",
 	"field_recompute_detail": "Ein geänderter Wert meldet document.updated; Regeln laufen nicht.",
 	"field_recompute_confirm": "Neu berechnen",
 	"field_recompute_started": "Lekto rechnet „{name}“ in {count} Dokumenten neu.",

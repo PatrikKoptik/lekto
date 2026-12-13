@@ -1321,6 +1321,7 @@
 	"field_recompute_title": "Recompute “{name}”?",
 	"field_recompute_text": "A job computes the value anew in all {count} documents of the types. Lekto does this itself whenever something it reads changes.",
 	"field_recompute_text_one": "A job computes the value anew in the one document of the types. Lekto does this itself whenever something it reads changes.",
+	"field_recompute_text_some": "A job computes the value anew in all documents of the types. Lekto does this itself whenever something it reads changes.",
 	"field_recompute_detail": "A changed value sends document.updated; no rule runs.",
 	"field_recompute_confirm": "Recompute",
 	"field_recompute_started": "Lekto is computing “{name}” anew in {count} documents.",

@@ -10,7 +10,7 @@ import { session } from '#lib/session.svelte.ts';
 import WithDialogs from '#lib/testing/WithDialogs.svelte';
 import FieldsPanel from './FieldsPanel.svelte';
 import { formatMoney } from '#lib/i18n.ts';
-import { type Routes, fakeApi, json, noContent } from '#lib/testing/api.ts';
+import { type Routes, fakeApi, json, noContent, problem } from '#lib/testing/api.ts';
 import { fieldOf } from '#lib/testing/master-data.ts';
 import { settled } from '#lib/testing/time.ts';
 import { testPage } from '#lib/testing/page-state.svelte.ts';
@@ -556,6 +556,18 @@ describe('a field computed from a template', () => {
 		await userEvent.click(within(dialog).getByRole('button', { name: m.save() }));
 		await vi.waitFor(() => expect(sent('PATCH', '/api/v1/fields/f4')).toBeTruthy());
 		expect(sent('POST', '/api/v1/fields/f4/switch-preview')).toBeUndefined();
+	});
+
+	it('asks to compute it anew without a figure where the documents could not be counted', async () => {
+		serveTemplates(undefined, {
+			'GET /api/v1/documents/count': () => problem(500)
+		});
+		const dialog = await edit('Zahlbar bis');
+		await userEvent.click(await within(dialog).findByRole('button', { name: m.field_recompute() }));
+		const ask = await screen.findByRole('alertdialog', {
+			name: m.field_recompute_title({ name: 'Zahlbar bis' })
+		});
+		expect(within(ask).getByText(m.field_recompute_text_some())).toBeTruthy();
 	});
 
 	it('keeps the values of a template field that becomes one read, and says so', async () => {

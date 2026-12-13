@@ -550,9 +550,11 @@
 	<ConfirmDialog
 		bind:open={recomputing}
 		title={m.field_recompute_title({ name: initial.name })}
-		description={counts?.applies === 1
-			? m.field_recompute_text_one()
-			: m.field_recompute_text({ count: formatNumber(counts?.applies ?? 0) })}
+		description={counts === null
+			? m.field_recompute_text_some()
+			: counts.applies === 1
+				? m.field_recompute_text_one()
+				: m.field_recompute_text({ count: formatNumber(counts.applies) })}
 		detail={m.field_recompute_detail()}
 		confirmLabel={m.field_recompute_confirm()}
 		destructive={false}
