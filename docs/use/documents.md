@@ -130,8 +130,9 @@ marked on the pages: the quote of a field, where a fact stands. On a phone one p
 time, chosen in a bar below the head.
 
 The details hold the contact, document type, topic, tags, date, title and fields. A field
-computed from a template ([Template fields](../reference/templates.md#template-fields)) cannot
-be changed; Lekto keeps it current.
+computed from a template ([Template fields](../reference/templates.md#template-fields)) is
+marked **computed** and cannot be changed; Lekto keeps it current. A click on it shows its
+template, the values it read, and when and why Lekto last computed it.
 **Review changes** shows **What this change does** before you **Save**: the rules that run and
 who will see the document. Below the fields, **Filing** shows where the document lies and who
 sees it, who uploaded it, and whether a person decided the space; it is yellow at the top when

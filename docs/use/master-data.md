@@ -92,8 +92,9 @@ period. The step **Fields** reads them ([Fields](deciding.md#fields)).
 | **Name** | the name in the web UI |
 | **Data type** | **Text**, **Number**, **Amount**, **Date**, **Yes/No**, **Choice**, **Link** or **Period**; it cannot be changed later. An amount carries its currency with each value |
 | **Options** | the values of a choice, one per line |
-| **Description for the model** | what belongs in the field and how documents call it, up to 300 characters: field names are often internal ones no document shows |
-| **Set by hand only** | Lekto never asks the model for it; a person or a rule sets it. Required, the document waits in the inbox until someone does |
+| **Value** | **Read**: the model reads it from the document. **By hand**: Lekto never asks the model for it; a person or a rule sets it, and a required one keeps the document in the inbox until someone does. **From a template**: Lekto computes it |
+| **Description for the model** | with **Read**: what belongs in the field and how documents call it, up to 300 characters: field names are often internal ones no document shows |
+| **Template** | with **From a template**: what Lekto computes the field from, up to 4,000 characters; below it what it gives with the newest document of the field's types |
 | **Template key** | how templates of rules and title patterns write the field |
 | **Order** | where the field stands in the document view and every choice; smaller numbers first, the same number by name |
 | **Applies to** | **All document types** (then **Required in every document** or not), or **Certain document types**, each with required or optional |
@@ -101,16 +102,22 @@ period. The step **Fields** reads them ([Fields](deciding.md#fields)).
 A required field must be found and pass its check, or the document waits in the inbox. An
 optional one may stay empty, but a value that does not pass makes the document wait too.
 
-A field of any data type can instead be computed from a template: a due date 14 days after the
-document date, a net amount from the gross, a sum running over a series. Lekto then computes it
-on every document and keeps it current; no person, rule or model sets it. For now it is set
-over the API (`assignment` `template` with its `template`):
-[Template fields](../reference/templates.md#template-fields).
+A field of any data type can instead be computed from a template (**From a template**): a due
+date 14 days after the document date, a net amount from the gross, a sum running over a series.
+Lekto then computes it on every document and keeps it current; no person, rule or model sets it
+([Template fields](../reference/templates.md#template-fields)). The template editor shows besides
+the document's values the **Series** (the document before it) and the **Related documents** by
+type. Saving a field that has values with a template, or with a new one, first says how many of
+them would change, become empty, or had their value from a person; **Switch** then replaces them
+all. Switched back to **Read** or **By hand**, the values stay. **Recompute all** (admins) computes
+the field anew on every document of its types; Lekto does this itself whenever something a
+template reads changes. Deleting a template field deletes its values, and says how many.
 
 The tab lists the fields in their order. Each row starts with the icon of its data type, in that
 type's colour, and shows what belongs in the field. Beside it stand the document types it applies
 to, those with the most documents first: filled where the field is required, outlined where it
-is optional. The bar above the list shows the fields of one data type.
+is optional, and whether it is set **by hand** or computed **from a template**. The bar above
+the list shows the fields of one data type.
 
 The editor of a field has a tab **Values** once people decided on values Lekto read for it in
 the last 90 days. It counts what they did: **taken over**, **suggestion accepted**,
@@ -119,6 +126,12 @@ values on documents you see: what Lekto read, what it was changed to, the passag
 model quoted, and the document. When a description reads the wrong value (a subtotal instead of
 the total), this is where it shows; sharpen the **Description for the model** then. Values are
 kept from the update that brought the tab on; earlier decisions only count.
+
+A field from a template has the tab **Values** from the start: how many documents have a value,
+how many of its types are empty, and when Lekto last computed one. **Last computed** lists the
+latest values on documents you see, each with when and why Lekto computed it (at intake, the
+document date changed, a related document changed, the template changed), and for an empty one
+what its template misses.
 
 ## Tags
 
