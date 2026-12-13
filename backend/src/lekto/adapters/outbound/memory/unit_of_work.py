@@ -779,6 +779,12 @@ class MemoryDocumentRepository(MemoryRepository[DocumentId, Document], DocumentR
             offset=offset,
         )
 
+    async def ages(
+        self, filter: DocumentFilter, *, limit: int
+    ) -> list[tuple[DocumentId, date | None, datetime]]:
+        found = await self._matching(filter, None)
+        return [(item.id, item.document_date, item.created_at) for item in found[:limit]]
+
     async def _matching(self, filter: DocumentFilter, user: UserId | None) -> list[Document]:
         documents = (
             [_copy(row) for row in self._all()] if user is None else await self._visible_to(user)
@@ -969,6 +975,17 @@ class MemoryProcessingLog(ProcessingLog):
             return []
         entries = [*self._uow._db.processing_log, *self._uow._log]
         return [copy.deepcopy(entry) for entry in entries if entry.document_id == document]
+
+    async def newest(self, model_version: str, *, limit: int) -> list[NodeRun]:
+        self._uow._check_open()
+        entries = [*self._uow._db.processing_log, *self._uow._log]
+        found = [
+            entry
+            for entry in reversed(entries)
+            if entry.result.model_version == model_version
+            and self._uow._row(DOCUMENTS, entry.document_id) is not _REMOVED
+        ]
+        return [copy.deepcopy(entry) for entry in found[:limit]]
 
 
 class MemoryDocumentVersionRepository(DocumentVersionRepository):

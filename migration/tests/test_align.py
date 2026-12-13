@@ -128,6 +128,19 @@ def test_fields_change_by_value() -> None:
     assert kept.changes == {} and kept.differences[0].action == KEPT
 
 
+def test_a_field_lekto_computes_is_left_as_it_is() -> None:
+    had = {**BASE, "fields": {"count": "3"}}
+    result = align(
+        had,
+        {**had, "fields": {"count": "3"}},
+        {**had, "fields": {}},
+        parents=PARENTS,
+        types=TYPES,
+        computed=frozenset({"count"}),
+    )
+    assert not result.needed and result.differences == []
+
+
 def test_a_document_moves_where_the_plan_wants_it_unless_someone_moved_it() -> None:
     result = run(want={"space_id": "shared"})
     assert result.move == "shared" and result.changes == {}

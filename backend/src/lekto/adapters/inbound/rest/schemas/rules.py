@@ -24,6 +24,7 @@ from lekto.adapters.inbound.schemas import (
     RuleNoteOut,
     RuleReportOut,
 )
+from lekto.core.domain.fields import FieldType
 from lekto.core.domain.identifiers import IdentifierKind
 from lekto.core.domain.json_value import JsonValue
 from lekto.core.domain.progress import ProgressStatus
@@ -604,12 +605,15 @@ class TemplatePreviewIn(RequestBody):
     document_id: UUID | None = Field(
         default=None, description="A document the caller may read, to render the template with."
     )
-    purpose: Literal["rule", "webhook"] = Field(
+    purpose: Literal["rule", "webhook", "field"] = Field(
         default="rule",
         description=(
             "`webhook`: the template of a webhook's body. It sees `event` (here a "
             "`webhook.test`), `document_id`, `lane` and `link` too, is rendered as it is "
-            "(whitespace kept) and must make JSON."
+            "(whitespace kept) and must make JSON. `field`: the template of a template field "
+            "(`FieldOut.template`): it sees `series.previous`, `related.<type>` and "
+            "`related_list.<type>` too, as the field would (only documents every reader of the "
+            "document may read), and no `steps`."
         ),
     )
     document_type_id: UUID | None = Field(
@@ -619,9 +623,14 @@ class TemplatePreviewIn(RequestBody):
     )
     field_id: UUID | None = Field(
         default=None,
-        description="The field a rule's action sets with the template: what it renders is read "
-        "as the field's type has it (`read`, `unreadable`); also without a document if the "
-        "template uses no value.",
+        description="The field a rule's action sets with the template, or the template field "
+        "whose template it is: what it renders is read as the field's type has it (`read`, "
+        "`unreadable`); also without a document if the template uses no value.",
+    )
+    data_type: FieldType | None = Field(
+        default=None,
+        description="With `purpose` `field` and no `field_id` (a field not saved yet): the "
+        "data type what it renders is read as.",
     )
 
 
@@ -645,7 +654,9 @@ class TemplatePreviewOut(BaseModel):
     )
     values: dict[str, str] | None = Field(
         description="The document's values as a template writes them, by path (`contact`, "
-        "`field.la_brutto`): each one it has, whatever the template. None without a document.",
+        "`field.la_brutto`): each one it has, whatever the template; with `purpose` `field` "
+        "also those of the documents a template field sees (`series.previous.title`, "
+        "`related.rechnung.field.betrag`). None without a document.",
         examples=[{"contact": "Stadtwerke", "field.la_brutto": "3.650,00 EUR"}],
     )
     read: FieldJson | None = Field(

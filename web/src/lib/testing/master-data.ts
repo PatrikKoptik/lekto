@@ -32,10 +32,11 @@ export function contactOf(overrides: Partial<Contact> = {}): Contact {
 	};
 }
 
-/** A document type without description, title pattern, groups or icon. */
+/** A document type without description, title pattern, groups or icon; its key its id's. */
 export function documentTypeOf(given: Given<DocumentType>): DocumentType {
 	return {
 		name: given.id,
+		key: given.id,
 		created_at: CREATED,
 		description: null,
 		title_pattern: null,

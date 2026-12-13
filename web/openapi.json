@@ -7281,7 +7281,7 @@
           "master data"
         ],
         "summary": "Change a field definition",
-        "description": "Admins only. Name, description, choices, scope and position; the data type stays. Values documents use are never changed: removing a used choice or narrowing the scope past documents with values is a conflict (409).",
+        "description": "Admins only. Name, description, choices, scope, who sets it (with its template) and position; the data type stays. Values documents use are never changed: removing a used choice or narrowing the scope past documents with values is a conflict (409). A field computed from a template is computed anew on the documents (`template`).",
         "operationId": "change_field_api_v1_fields__id__patch",
         "parameters": [
           {
@@ -7444,7 +7444,7 @@
           "master data"
         ],
         "summary": "Delete a field definition",
-        "description": "Admins only. Only while no document has a value for it (409).",
+        "description": "Admins only. Only while no document has a value for it (409), and no template field reads it (409); a field computed from a template goes with its values.",
         "operationId": "delete_field_api_v1_fields__id__delete",
         "parameters": [
           {
@@ -7667,6 +7667,385 @@
           }
         },
         "x-right": "documents:read",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/fields/{id}/computed": {
+      "get": {
+        "tags": [
+          "master data"
+        ],
+        "summary": "What Lekto computed for a template field",
+        "description": "The latest 20 values Lekto computed for a field from its template, on documents within the caller's reach, each document once: the value, when and why. Read from the documents' logs (`fields:template` entries).",
+        "operationId": "computed_values_api_v1_fields__id__computed_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldComputedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "authentication is required"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Not Found",
+                  "status": 404,
+                  "detail": "document 01999d5e-8a7f-7c1e-b6a3-2f4d5e6f7a8b not found"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unprocessable Content",
+                  "status": 422,
+                  "detail": "from_node: Input should be 'ocr', 'parse', ..."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Internal Server Error",
+                  "status": 500,
+                  "detail": "an unexpected error occurred"
+                }
+              }
+            }
+          }
+        },
+        "x-right": "documents:read",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/fields/{id}/recompute": {
+      "post": {
+        "tags": [
+          "master data"
+        ],
+        "summary": "Compute a template field anew",
+        "description": "Admins only. A job computes the field from its template on every document it applies to; no rule runs, a changed value sends `document.updated`. Lekto does this itself when what a template reads changes. 422 for a field not computed from a template.",
+        "operationId": "recompute_field_api_v1_fields__id__recompute_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldRecomputeOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "authentication is required"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": "only editors and admins control the processing of this document"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Not Found",
+                  "status": 404,
+                  "detail": "document 01999d5e-8a7f-7c1e-b6a3-2f4d5e6f7a8b not found"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unprocessable Content",
+                  "status": 422,
+                  "detail": "from_node: Input should be 'ocr', 'parse', ..."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Internal Server Error",
+                  "status": 500,
+                  "detail": "an unexpected error occurred"
+                }
+              }
+            }
+          }
+        },
+        "x-right": "master_data:write",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ]
+      }
+    },
+    "/api/v1/fields/{id}/switch-preview": {
+      "post": {
+        "tags": [
+          "master data"
+        ],
+        "summary": "What computing a field from a template would change",
+        "description": "Admins only. Before switching a field to a template, or changing its template: of the documents with a value, how many would change, become empty or had their value from a person. Nothing is stored. 422 for a template the field cannot have (as `PATCH` checks it).",
+        "operationId": "preview_field_switch_api_v1_fields__id__switch_preview_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldSwitchIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldSwitchOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "authentication is required"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Forbidden",
+                  "status": 403,
+                  "detail": "only editors and admins control the processing of this document"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Not Found",
+                  "status": 404,
+                  "detail": "document 01999d5e-8a7f-7c1e-b6a3-2f4d5e6f7a8b not found"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unprocessable Content",
+                  "status": 422,
+                  "detail": "from_node: Input should be 'ocr', 'parse', ..."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Internal Server Error",
+                  "status": 500,
+                  "detail": "an unexpected error occurred"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Content Too Large",
+                  "status": 413,
+                  "detail": "the request body is larger than 1048576 bytes"
+                }
+              }
+            }
+          }
+        },
+        "x-right": "master_data:write",
         "security": [
           {
             "session": []
@@ -11467,7 +11846,7 @@
           "rules"
         ],
         "summary": "Check a template and render it with a document",
-        "description": "For the editors of rules and title patterns: whether a template is valid and which values it uses, and, with a document the caller may read, what it gives for it as the document is now (or which missing value stops it). Nothing is stored. A template the caller may not save is shown as such (`error`), not refused.",
+        "description": "For the editors of rules, title patterns and template fields: whether a template is valid and which values it uses, and, with a document the caller may read, what it gives for it as the document is now (or which missing value stops it). Nothing is stored. A template the caller may not save is shown as such (`error`), not refused.",
         "operationId": "preview_template_api_v1_templates_preview_post",
         "requestBody": {
           "content": {
@@ -33512,10 +33891,11 @@
         "type": "string",
         "enum": [
           "auto",
-          "manual"
+          "manual",
+          "template"
         ],
         "title": "Assignment",
-        "description": "Who sets a value: Lekto's classification (`auto`: the signals propose it, the model is\nasked for it) or only a person or a rule (`manual`: values no document shows, such as the\nnumber stamped on the paper copy)."
+        "description": "Who sets a value: Lekto's classification (`auto`: the signals propose it, the model is\nasked for it), only a person or a rule (`manual`: values no document shows, such as the\nnumber stamped on the paper copy), or, for fields only, nobody: Lekto computes it from the\nfield's template (`template`, `domain.template_fields`)."
       },
       "AuthorizationUrl": {
         "properties": {
@@ -34211,6 +34591,20 @@
         "title": "Capability",
         "description": "What a kind does; the services ask the catalog for the kinds with one\n(`registry.kinds_with`), never for a kind by its name."
       },
+      "Cause": {
+        "type": "string",
+        "enum": [
+          "intake",
+          "change",
+          "update",
+          "follow",
+          "template",
+          "recompute",
+          "space"
+        ],
+        "title": "Cause",
+        "description": "Why Lekto computed a document's template fields, in its log (`pipeline.TEMPLATE_FIELDS`,\n`computed_entry`)."
+      },
       "Channel": {
         "type": "string",
         "enum": [
@@ -34470,6 +34864,130 @@
         ],
         "title": "CodeOut",
         "description": "A code once for its format and text, however often the pages show it."
+      },
+      "ComputedSourceOut": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "title"
+        ],
+        "title": "ComputedSourceOut",
+        "description": "The document whose change a computation followed."
+      },
+      "ComputedValueOut": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "document_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Date"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MoneyValue"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PeriodValue"
+                  }
+                ],
+                "description": "By data type: text, choice and link: string; number: decimal as string; date: `YYYY-MM-DD`; boolean: true/false; amount: `{amount, currency}`; period: `{start, end}` as `YYYY-MM-DD`, both days included."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "What Lekto wrote; none: the field became empty."
+          },
+          "computed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Computed At"
+          },
+          "cause": {
+            "$ref": "#/components/schemas/Cause",
+            "description": "Why: `intake` while the document was processed; `change` a person changed it (`changed`); `update` it changed otherwise (moved, restored, by a rule applied on request or an action on many documents); `follow` a document it reads changed (`source`); `template` the field's template was saved; `recompute` an admin computed the field anew; `space` the members of a space changed."
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Changed",
+            "description": "With `change`: what the person changed: `title`, `contact`, `document_type`, `topic`, `tags`, `document_date`, a field as `field:<id>`."
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputedSourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `follow`: the document whose change it followed, if the caller may read it."
+          },
+          "empty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasonOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why an empty one is empty: its template misses a value (`template_field_missing`) or failed (`template_field_failed`)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "title",
+          "document_date",
+          "value",
+          "computed_at",
+          "cause",
+          "changed",
+          "source",
+          "empty"
+        ],
+        "title": "ComputedValueOut",
+        "description": "A value Lekto computed for a template field: the latest on its document."
       },
       "ConditionField": {
         "type": "string",
@@ -37082,6 +37600,14 @@
             "title": "Document Count",
             "description": "With `document_counts`: how many documents within the caller's reach (with `all_users`, every document) have it; for a field, a value for it."
           },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "The type in the templates of template fields (`related.<key>`, `related_list.<key>`): made from its name as a field's key is.",
+            "examples": [
+              "entgeltbescheinigung"
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -37145,6 +37671,7 @@
           "id",
           "name",
           "created_at",
+          "key",
           "description",
           "title_pattern",
           "group_ids",
@@ -38414,6 +38941,23 @@
           }
         ]
       },
+      "FieldComputedOut": {
+        "properties": {
+          "latest": {
+            "items": {
+              "$ref": "#/components/schemas/ComputedValueOut"
+            },
+            "type": "array",
+            "title": "Latest",
+            "description": "The latest 20 values on documents within the caller's reach, newest first, each document once."
+          }
+        },
+        "type": "object",
+        "required": [
+          "latest"
+        ],
+        "title": "FieldComputedOut"
+      },
       "FieldCreate": {
         "properties": {
           "name": {
@@ -38490,8 +39034,25 @@
           },
           "assignment": {
             "$ref": "#/components/schemas/Assignment",
-            "description": "`auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it).",
+            "description": "`auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it); `template`: Lekto computes it from `template` whenever what it reads changes, and nothing else sets it (a required one computed empty keeps a new document open).",
             "default": "auto"
+          },
+          "template": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000,
+                "minLength": 1,
+                "description": "With `assignment` `template`: what Lekto computes the value from, a template as a rule's (`SetFieldAction.value`) that also sees `series.previous`, the document before in its series, and `related.<type>` (the newest related document of the type whose key is `<type>`) and `related_list.<type>` (all of them); each as a template sees the document itself, without facts. Checked when saved: unknown values (422) and template fields that read each other in a cycle (422).",
+                "examples": [
+                  "{{ document_date | shift: '14 days' }}"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template"
           },
           "position": {
             "type": "integer",
@@ -38534,7 +39095,7 @@
           "key": {
             "type": "string",
             "title": "Key",
-            "description": "The field in templates of rules and title patterns: `field.<key>`, from the name (lower case, umlauts as ae/oe/ue, anything else `_`)"
+            "description": "The field in templates of rules, title patterns and template fields: `field.<key>`, from the name (lower case, umlauts as ae/oe/ue, anything else `_`)"
           },
           "data_type": {
             "$ref": "#/components/schemas/FieldType"
@@ -38589,7 +39150,19 @@
           },
           "assignment": {
             "$ref": "#/components/schemas/Assignment",
-            "description": "`auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it)."
+            "description": "`auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it); `template`: Lekto computes it from `template` whenever what it reads changes, and nothing else sets it (a required one computed empty keeps a new document open)."
+          },
+          "template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template",
+            "description": "What Lekto computes it from; null unless `template`."
           },
           "position": {
             "type": "integer",
@@ -38755,7 +39328,25 @@
                 "type": "null"
               }
             ],
-            "description": "`auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it)."
+            "description": "`auto`: the language model reads it; `manual`: set by hand only, never asked of the model (a required one keeps the document open until a person sets it); `template`: Lekto computes it from `template` whenever what it reads changes, and nothing else sets it (a required one computed empty keeps a new document open). Switched to `template` (409 while a rule sets the field), or with a new template or scope, a job computes it anew on every document it applies to; switched back, the values stay."
+          },
+          "template": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000,
+                "minLength": 1,
+                "description": "With `assignment` `template`: what Lekto computes the value from, a template as a rule's (`SetFieldAction.value`) that also sees `series.previous`, the document before in its series, and `related.<type>` (the newest related document of the type whose key is `<type>`) and `related_list.<type>` (all of them); each as a template sees the document itself, without facts. Checked when saved: unknown values (422) and template fields that read each other in a cycle (422).",
+                "examples": [
+                  "{{ document_date | shift: '14 days' }}"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template",
+            "description": "Left out: as it is; for a field computed from a template."
           },
           "position": {
             "anyOf": [
@@ -38786,6 +39377,20 @@
             "name": "Payment method"
           }
         ]
+      },
+      "FieldRecomputeOut": {
+        "properties": {
+          "documents": {
+            "type": "integer",
+            "title": "Documents",
+            "description": "How many documents the field applies to: the job's."
+          }
+        },
+        "type": "object",
+        "required": [
+          "documents"
+        ],
+        "title": "FieldRecomputeOut"
       },
       "FieldSumOut": {
         "properties": {
@@ -38828,6 +39433,79 @@
           "documents"
         ],
         "title": "FieldSumOut"
+      },
+      "FieldSwitchIn": {
+        "properties": {
+          "template": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Template",
+            "description": "With `assignment` `template`: what Lekto computes the value from, a template as a rule's (`SetFieldAction.value`) that also sees `series.previous`, the document before in its series, and `related.<type>` (the newest related document of the type whose key is `<type>`) and `related_list.<type>` (all of them); each as a template sees the document itself, without facts. Checked when saved: unknown values (422) and template fields that read each other in a cycle (422).",
+            "examples": [
+              "{{ document_date | shift: '14 days' }}"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "template"
+        ],
+        "title": "FieldSwitchIn",
+        "examples": [
+          {
+            "template": "{{ document_date | shift: '14 days' }}"
+          }
+        ]
+      },
+      "FieldSwitchOut": {
+        "properties": {
+          "documents": {
+            "type": "integer",
+            "title": "Documents",
+            "description": "The documents with a value for the field."
+          },
+          "checked": {
+            "type": "integer",
+            "title": "Checked",
+            "description": "How many of them were computed: at most 2000; the counts below are of these."
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed",
+            "description": "Their value would change."
+          },
+          "emptied": {
+            "type": "integer",
+            "title": "Emptied",
+            "description": "Their value would go: the template misses a value, fails or writes what the field cannot read."
+          },
+          "by_person": {
+            "type": "integer",
+            "title": "By Person",
+            "description": "Their value was set or corrected by a person."
+          }
+        },
+        "type": "object",
+        "required": [
+          "documents",
+          "checked",
+          "changed",
+          "emptied",
+          "by_person"
+        ],
+        "title": "FieldSwitchOut",
+        "description": "What computing the field from `template` would do to the values it has.",
+        "examples": [
+          {
+            "by_person": 3,
+            "changed": 41,
+            "checked": 312,
+            "documents": 312,
+            "emptied": 7
+          }
+        ]
       },
       "FieldType": {
         "type": "string",
@@ -48692,6 +49370,8 @@
           "field_used_by_patterns",
           "field_used_by_rules",
           "field_used_by_webhooks",
+          "field_used_by_template_fields",
+          "type_used_by_template_fields",
           "field_key_taken",
           "identifier_of_person",
           "identifier_of_contact",
@@ -48908,6 +49588,14 @@
           "field_is_global",
           "field_only_this_type",
           "field_not_for_type",
+          "field_is_template",
+          "field_set_by_rules",
+          "template_field_needs_template",
+          "template_only_for_template_fields",
+          "template_fields_only",
+          "template_fields_cycle",
+          "template_field_missing",
+          "template_field_failed",
           "not_a_url",
           "url_not_http",
           "receipt_in_future",
@@ -52840,10 +53528,11 @@
             "type": "string",
             "enum": [
               "rule",
-              "webhook"
+              "webhook",
+              "field"
             ],
             "title": "Purpose",
-            "description": "`webhook`: the template of a webhook's body. It sees `event` (here a `webhook.test`), `document_id`, `lane` and `link` too, is rendered as it is (whitespace kept) and must make JSON.",
+            "description": "`webhook`: the template of a webhook's body. It sees `event` (here a `webhook.test`), `document_id`, `lane` and `link` too, is rendered as it is (whitespace kept) and must make JSON. `field`: the template of a template field (`FieldOut.template`): it sees `series.previous`, `related.<type>` and `related_list.<type>` too, as the field would (only documents every reader of the document may read), and no `steps`.",
             "default": "rule"
           },
           "document_type_id": {
@@ -52870,7 +53559,18 @@
               }
             ],
             "title": "Field Id",
-            "description": "The field a rule's action sets with the template: what it renders is read as the field's type has it (`read`, `unreadable`); also without a document if the template uses no value."
+            "description": "The field a rule's action sets with the template, or the template field whose template it is: what it renders is read as the field's type has it (`read`, `unreadable`); also without a document if the template uses no value."
+          },
+          "data_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FieldType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `purpose` `field` and no `field_id` (a field not saved yet): the data type what it renders is read as."
           }
         },
         "additionalProperties": false,
@@ -52956,7 +53656,7 @@
               }
             ],
             "title": "Values",
-            "description": "The document's values as a template writes them, by path (`contact`, `field.la_brutto`): each one it has, whatever the template. None without a document.",
+            "description": "The document's values as a template writes them, by path (`contact`, `field.la_brutto`): each one it has, whatever the template; with `purpose` `field` also those of the documents a template field sees (`series.previous.title`, `related.rechnung.field.betrag`). None without a document.",
             "examples": [
               {
                 "contact": "Stadtwerke",
@@ -55612,6 +56312,14 @@
       "key": "text",
       "webhooks": "list"
     },
+    "field_used_by_template_fields": {
+      "key": "text",
+      "fields": "list"
+    },
+    "type_used_by_template_fields": {
+      "key": "text",
+      "fields": "list"
+    },
     "field_key_taken": {
       "field": "text",
       "key": "text",
@@ -56132,6 +56840,27 @@
     },
     "field_not_for_type": {
       "field": "text"
+    },
+    "field_is_template": {
+      "name": "text"
+    },
+    "field_set_by_rules": {
+      "rules": "list",
+      "name": "text"
+    },
+    "template_field_needs_template": {},
+    "template_only_for_template_fields": {},
+    "template_fields_only": {},
+    "template_fields_cycle": {
+      "fields": "list"
+    },
+    "template_field_missing": {
+      "field": "text",
+      "value": "text"
+    },
+    "template_field_failed": {
+      "field": "text",
+      "error": "text"
     },
     "not_a_url": {
       "value": "text"

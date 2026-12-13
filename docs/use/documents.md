@@ -97,7 +97,7 @@ The bar above the list names how many are selected, with **Select this page**,
 | **Contact** | sets the contact |
 | **Type** | sets the document type |
 | **More** › **Set topic …** | sets the topic |
-| **More** › **Set field …** | sets the value of a field, or removes it when left empty; documents whose type lacks the field are skipped, and the dialog says beforehand for how many it fits (not with all hits of a word search) |
+| **More** › **Set field …** | sets the value of a field, or removes it when left empty; documents whose type lacks the field are skipped, and the dialog says beforehand for how many it fits (not with all hits of a word search); not a field computed from a template |
 | **More** › **Move to a space …** | moves the documents, or hands them over to a user |
 | **More** › **Merge …** | merges the documents into one ([Merging](#merging)) |
 | **More** › **Confirm** | confirms what Lekto decided |
@@ -129,7 +129,9 @@ Ctrl or ⌘ and the mouse wheel, by pinching, or with a double click. What the r
 marked on the pages: the quote of a field, where a fact stands. On a phone one part shows at a
 time, chosen in a bar below the head.
 
-The details hold the contact, document type, topic, tags, date, title and fields.
+The details hold the contact, document type, topic, tags, date, title and fields. A field
+computed from a template ([Template fields](../reference/templates.md#template-fields)) cannot
+be changed; Lekto keeps it current.
 **Review changes** shows **What this change does** before you **Save**: the rules that run and
 who will see the document. Below the fields, **Filing** shows where the document lies and who
 sees it, who uploaded it, and whether a person decided the space; it is yellow at the top when

@@ -65,6 +65,7 @@ class FieldOut(BaseModel):
     choices: list[str]
     document_types: list[str] | None  # none: every type
     required: bool | None
+    computed: str | None = None  # the template Lekto computes it from: nothing sets it
 
 
 class FieldsOut(BaseModel):
@@ -162,7 +163,8 @@ def add_master_data_tools(tools: Tools, context: ApiContext) -> None:
     @tools.read(
         "fields_list",
         "The custom fields in their order with their type (text, number, amount, date, boolean, "
-        "choice, link, period), choices, the document types they apply to (none: every type).",
+        "choice, link, period), choices, the document types they apply to (none: every type); "
+        "computed: the template Lekto computes the field from, which nothing else sets.",
         needs=TokenRight.MASTER_DATA_READ,
     )
     async def fields_list(ctx: Context) -> str:
@@ -186,6 +188,7 @@ def add_master_data_tools(tools: Tools, context: ApiContext) -> None:
                             )
                         ),
                         required=item.required or None,
+                        computed=item.template,
                     )
                     for item in names.fields.values()
                 ]

@@ -139,37 +139,54 @@ def series_groups(
     """The documents with contact, type and date by what their series share: contact, type and
     number, compared by value whatever its kind. A document without a number belongs to the
     only numbered group of its contact and type, if there is one."""
-    numbers: dict[tuple[ContactId, DocumentTypeId], dict[str, IdentifierKind]] = {}
-    keyed: list[tuple[Document, tuple[IdentifierKind, str] | None]] = []
-    for document in documents:
-        if (
-            document.contact_id is None
-            or document.document_type_id is None
-            or document.document_date is None
-        ):
-            continue
-        found = number(facts.get(document.id, []))
-        keyed.append((document, found))
+    dated = [
+        document
+        for document in documents
+        if document.contact_id is not None
+        and document.document_type_id is not None
+        and document.document_date is not None
+    ]
+    numbers = series_numbers(
+        [(item.id, item.contact_id, item.document_type_id) for item in dated], facts
+    )
+    groups: dict[SeriesKey, list[Dated]] = {}
+    for document in dated:
+        assert document.contact_id is not None and document.document_type_id is not None
+        assert document.document_date is not None
+        key = SeriesKey(document.contact_id, document.document_type_id, numbers[document.id])
+        groups.setdefault(key, []).append(
+            Dated(document.id, document.document_date, period_of(document))
+        )
+    return groups
+
+
+def series_numbers(
+    documents: Sequence[tuple[DocumentId, ContactId | None, DocumentTypeId | None]],
+    facts: Mapping[DocumentId, Sequence[DocumentFact]],
+) -> dict[DocumentId, tuple[IdentifierKind, str] | None]:
+    """The number each document's series follows (`series_groups`), by its id, its contact and
+    type: one of the same value names one series, a contract number before a customer number;
+    without one, the only number of its contact and type, if there is one."""
+    numbers: dict[tuple[ContactId | None, DocumentTypeId | None], dict[str, IdentifierKind]] = {}
+    shown: dict[DocumentId, tuple[IdentifierKind, str] | None] = {}
+    for id, contact, kind in documents:
+        found = shown[id] = number(facts.get(id, []))
         if found is not None:
-            kinds = numbers.setdefault((document.contact_id, document.document_type_id), {})
+            kinds = numbers.setdefault((contact, kind), {})
             # A contract number names the series before a customer number of the same value.
             if found[1] not in kinds or not type_of(found[0]).spans_targets:
                 kinds[found[1]] = found[0]
-    groups: dict[SeriesKey, list[Dated]] = {}
-    for document, found in keyed:
-        assert document.contact_id is not None and document.document_type_id is not None
-        assert document.document_date is not None
-        kinds = numbers.get((document.contact_id, document.document_type_id), {})
+    followed: dict[DocumentId, tuple[IdentifierKind, str] | None] = {}
+    for id, contact, kind in documents:
+        kinds = numbers.get((contact, kind), {})
+        found = shown[id]
         if found is None and len(kinds) == 1:
             (value,) = kinds
             found = (kinds[value], value)
         elif found is not None:
             found = (kinds[found[1]], found[1])
-        key = SeriesKey(document.contact_id, document.document_type_id, found)
-        groups.setdefault(key, []).append(
-            Dated(document.id, document.document_date, period_of(document))
-        )
-    return groups
+        followed[id] = found
+    return followed
 
 
 def number(facts: Sequence[DocumentFact]) -> tuple[IdentifierKind, str] | None:

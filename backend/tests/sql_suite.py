@@ -4947,6 +4947,43 @@ class MigrationSuite:
             )
         assert spaces == [("Personal", "personal", erika, 1, erika, "edit")]
 
+    async def test_template_fields_from_revision_0101(self, empty_database: Database) -> None:
+        """Revision 0101: `field_definitions.template`, null for every field there is; the
+        downgrade drops it and keeps a template field as one set by hand."""
+        await migrate(empty_database, "0100")
+        async with empty_database.reading() as connection:
+            before = await connection.run_sync(_schema)
+        read, computed = new_id(), new_id()
+        await _insert(
+            empty_database,
+            [
+                (t.field_definitions, {"id": read, "name": "Brutto", "name_key": "brutto"}),
+                (t.field_definitions, {"id": computed, "name": "Netto", "name_key": "netto"}),
+            ],
+        )
+        await migrate(empty_database, "0101")
+        fields = t.field_definitions
+        async with empty_database.writing() as connection:
+            rows = await _read_all(
+                connection,
+                select(fields.c.name, fields.c.assignment, fields.c.template).order_by(
+                    fields.c.name
+                ),
+            )
+            assert rows == [("Brutto", "auto", None), ("Netto", "auto", None)]
+            await connection.execute(
+                sa.update(fields)
+                .where(fields.c.id == computed)
+                .values(assignment="template", template="{{ field.brutto }}")
+            )
+        await downgrade(empty_database, "0100")
+        async with empty_database.reading() as connection:
+            assert await connection.run_sync(_schema) == before
+            old = sa.table("field_definitions", sa.column("name"), sa.column("assignment"))
+            assert await _read_all(
+                connection, select(old.c.name, old.c.assignment).order_by(old.c.name)
+            ) == [("Brutto", "auto"), ("Netto", "manual")]
+
     async def test_mail_rules_get_the_tree_with_revision_0062_and_back(
         self, empty_database: Database
     ) -> None:

@@ -19,7 +19,13 @@ from lekto.core.domain.errors import (
     NotFoundError,
     ValidationError,
 )
-from lekto.core.domain.fields import MAX_TYPE_FIELDS, FieldDefinition, FieldType, field_order
+from lekto.core.domain.fields import (
+    MAX_TYPE_FIELDS,
+    FieldDefinition,
+    FieldType,
+    field_order,
+    template_key,
+)
 from lekto.core.domain.identifiers import (
     Identifier,
     IdentifierKind,
@@ -42,7 +48,7 @@ from lekto.core.domain.master_data import (
 from lekto.core.domain.names import match_key, related
 from lekto.core.domain.reasons import Action, Reason, ReasonCode, because
 from lekto.core.domain.rights import Actor
-from lekto.core.domain.rules import References, Rule, RuleScope, title_rule
+from lekto.core.domain.rules import References, Rule, RuleScope, SetField, title_rule
 from lekto.core.domain.rules_json import definition_to_json
 from lekto.core.domain.sorting import sort_key
 from lekto.core.domain.templates import rename_field_key, unknown_values
@@ -64,6 +70,14 @@ from lekto.core.services._identifiers import as_seen, claim_identifiers, member_
 from lekto.core.services._jobs import LEASE, JobRunner
 from lekto.core.services._rejudge import new_identifiers, queue_rejudge
 from lekto.core.services._tags import tag_tree
+from lekto.core.services._template_fields import (
+    check_templates,
+    field_readers,
+    queue_recompute,
+    rename_field,
+    rename_type,
+    type_readers,
+)
 
 # A rename queues the indexing service's refresh job; the worker runs it through that service.
 from lekto.core.services.indexing import REFRESH_JOB, RefreshKind, refresh_payload
@@ -440,9 +454,11 @@ class MasterDataService:
         `document_type`). A new name makes the documents waiting for a person that proposed it
         be judged again (`_rejudge`)."""
         renamed = False
+        old_key: list[str] = []
 
         def change(item: DocumentType) -> None:
             nonlocal renamed
+            old_key.append(template_key(item.name))
             if name is not None:
                 renamed = name_key(name) != name_key(item.name)
                 item.rename(name)
@@ -460,6 +476,14 @@ class MasterDataService:
                 item.set_groups(await _groups(uow, group_ids, TagScope.DOCUMENT_TYPE))
             if not isinstance(title_pattern, Unset):
                 await self._check_title_pattern(uow, item)
+            if template_key(item.name) != old_key[0]:
+                for field in type_readers(await uow.fields.list_all(), old_key[0]):
+                    assert field.template is not None
+                    field.assign(
+                        field.assignment,
+                        rename_type(field.template, old_key[0], template_key(item.name)),
+                    )
+                    await uow.fields.update(field)
 
         async def after(uow: UnitOfWork, item: DocumentType) -> None:
             await self._keep_title_rule(uow, actor, item)
@@ -621,12 +645,15 @@ class MasterDataService:
         required_document_type_ids: Collection[DocumentTypeId] = (),
         description: str | None = None,
         assignment: Assignment = Assignment.AUTO,
+        template: str | None = None,
         position: int = 0,
     ) -> FieldDefinition:
         """`document_type_ids=None` creates a global field; `required` makes it required
         (global), `required_document_type_ids` for those of its types (typed); `description`
-        tells the language model what belongs in it; `assignment` whether the model reads it
-        or only a person or a rule sets it; `position` where it stands among the fields."""
+        tells the language model what belongs in it; `assignment` whether the model reads it,
+        only a person or a rule sets it, or Lekto computes it from `template` (then a job
+        computes it on every document it applies to); `position` where it stands among the
+        fields."""
         definition = FieldDefinition.create(
             name=name,
             data_type=data_type,
@@ -637,6 +664,7 @@ class MasterDataService:
             required_types=required_document_type_ids,
             description=description,
             assignment=assignment,
+            template=template,
             position=position,
         )
 
@@ -644,6 +672,10 @@ class MasterDataService:
             for document_type in definition.document_type_ids or ():
                 await uow.document_types.get(document_type)
             await _check_key_free(uow, definition)
+            if definition.is_computed:
+                definitions = {**await field_definitions(uow), definition.id: definition}
+                await check_templates(uow, self._templates, definitions, definition)
+                await queue_recompute(uow, self._now(), field=definition.id)
 
         return await self._create(actor, _fields, definition, check)
 
@@ -659,20 +691,26 @@ class MasterDataService:
         required_document_type_ids: Collection[DocumentTypeId] | None = None,
         description: str | Unset | None = UNSET,
         assignment: Assignment | None = None,
+        template: str | Unset | None = UNSET,
         position: int | None = None,
     ) -> FieldDefinition:
         """Admins only. Description (None or empty removes it; UNSET leaves it); whether the
-        model reads it (`assignment`; None leaves it); where it stands (`position`; None leaves
-        it); name (title
-        patterns that use it follow); choices (adding is free,
-        removing only what no document uses); scope (`None`: global; widening is free,
+        model reads it, a person or a rule sets it or Lekto computes it (`assignment`; None
+        leaves it) and from what (`template`; UNSET leaves it): switched to a template, or
+        with a new template or scope, a job computes it anew on every document it applies to,
+        empty ones too (not while a rule sets it: ConflictError); switched back, its values
+        stay as they are; where it stands (`position`; None leaves it); name (title patterns
+        and templates that use it follow); choices (adding is free, removing only what no
+        document uses); scope (`None`: global; widening is free,
         narrowing only while no document outside the new scope has a value; the types it is
         required for narrow with it); required (global) or the types it is required for. The
         data type never changes. ConflictError if values are in use."""
         old_keys: list[str] = []
+        old_scopes: list[frozenset[DocumentTypeId] | None] = []
 
         def change(definition: FieldDefinition) -> None:
             old_keys.append(definition.key)
+            old_scopes.append(definition.document_type_ids)
             if name is not None:
                 definition.rename(name)
 
@@ -684,6 +722,7 @@ class MasterDataService:
                     await self._rename_in_patterns(uow, actor, old_key, definition.key)
                     await self._rename_in_rules(uow, actor, old_key, definition.key)
                     await self._rename_in_webhooks(uow, old_key, definition.key)
+                    await self._rename_in_template_fields(uow, definition, old_key)
             if choices is not None:
                 removed = definition.change_choices(choices)
                 if removed and await uow.documents.field_in_use(id, values=removed):
@@ -712,10 +751,30 @@ class MasterDataService:
             definition.require(required=required, types=required_document_type_ids)
             if not isinstance(description, Unset):
                 definition.describe(description)
-            if assignment is not None:
-                definition.assignment = assignment
+            was, before = definition.assignment, definition.template
+            if assignment is not None or not isinstance(template, Unset):
+                wanted = definition.assignment if assignment is None else assignment
+                given = definition.template if isinstance(template, Unset) else template
+                definition.assign(wanted, given if wanted is Assignment.TEMPLATE else None)
             if position is not None:
                 definition.place(position)
+            if definition.is_computed and was is not Assignment.TEMPLATE:
+                setting = await self._rules_setting(uow, definition.id)
+                if setting:
+                    names = sorted((rule.definition.name for rule in setting), key=sort_key)
+                    raise ConflictError(
+                        because(ReasonCode.FIELD_SET_BY_RULES, name=definition.name, rules=names)
+                    )
+            if definition.is_computed or definition.key != old_key:
+                definitions = {**await field_definitions(uow), definition.id: definition}
+                await check_templates(uow, self._templates, definitions, definition)
+            # A scope sent unchanged (a client sends the whole field) computes nothing anew.
+            if definition.is_computed and (
+                was is not Assignment.TEMPLATE
+                or before != definition.template
+                or definition.document_type_ids != old_scopes[0]
+            ):
+                await queue_recompute(uow, self._now(), field=definition.id)
 
         async def after(uow: UnitOfWork, definition: FieldDefinition) -> None:
             if choices is not None:
@@ -894,8 +953,20 @@ class MasterDataService:
             """By documents, by fields and by mailboxes that file the mail text as it."""
             if await uow.documents.exists(document_type=id):
                 return True
-            if any(id in (field.document_type_ids or ()) for field in await uow.fields.list_all()):
+            fields = await uow.fields.list_all()
+            if any(id in (field.document_type_ids or ()) for field in fields):
                 return True
+            kind = await uow.document_types.get(id)
+            readers = type_readers(fields, template_key(kind.name))
+            if readers:
+                names = sorted((item.name for item in readers), key=sort_key)
+                raise ConflictError(
+                    because(
+                        ReasonCode.TYPE_USED_BY_TEMPLATE_FIELDS,
+                        key=template_key(kind.name),
+                        fields=names,
+                    )
+                )
             return any(mailbox.body_type_id == id for mailbox in await uow.mailboxes.list_all())
 
         async def drop_title_rule(uow: UnitOfWork) -> None:
@@ -957,12 +1028,21 @@ class MasterDataService:
 
     async def delete_field(self, actor: Actor, id: FieldId) -> None:
         """Not while a document has a value or a template uses it (a title pattern's, a
-        rule's, a webhook's body)."""
+        rule's, a webhook's body, a template field's). A field computed from a template goes
+        with its values."""
 
         async def used(uow: UnitOfWork) -> bool:
-            if await uow.documents.exists(field=id):
-                return True
             definition = await uow.fields.get(id)
+            if not definition.is_computed and await uow.documents.exists(field=id):
+                return True
+            readers = field_readers(await uow.fields.list_all(), definition.key)
+            if readers:
+                names = sorted((item.name for item in readers), key=sort_key)
+                raise ConflictError(
+                    because(
+                        ReasonCode.FIELD_USED_BY_TEMPLATE_FIELDS, key=definition.key, fields=names
+                    )
+                )
             patterns = await self._patterns_using(uow, definition.key)
             if patterns:
                 types = sorted((item.name for item in patterns), key=sort_key)
@@ -983,7 +1063,39 @@ class MasterDataService:
                 )
             return False
 
-        await self._delete(actor, _fields, id, used, ("field", lambda refs: refs.fields))
+        async def drop_values(uow: UnitOfWork) -> None:
+            if (await uow.fields.get(id)).is_computed:
+                await _drop_values(uow, id, self._now())
+
+        await self._delete(
+            actor, _fields, id, used, ("field", lambda refs: refs.fields), before=drop_values
+        )
+
+    async def _rules_setting(self, uow: UnitOfWork, field: FieldId) -> list[Rule]:
+        """The rules with a step that sets the field."""
+        return [
+            rule
+            for rule in await uow.rules.list_for(spaces=None, include_global=True)
+            if any(
+                isinstance(action, SetField) and action.field_id == field
+                for action in rule.definition.actions
+            )
+        ]
+
+    async def _rename_in_template_fields(
+        self, uow: UnitOfWork, renamed: FieldDefinition, old: str
+    ) -> None:
+        """The templates of template fields that name `field.<old>` take the new key; the
+        renamed field's own (its running sum) too, saved with it."""
+        for item in await uow.fields.list_all():
+            current = renamed if item.id == renamed.id else item
+            if current.template is None:
+                continue
+            template = rename_field(current.template, old, renamed.key)
+            if template != current.template:
+                current.assign(current.assignment, template)
+                if current is not renamed:
+                    await uow.fields.update(current)
 
     async def _rules_using(self, uow: UnitOfWork, key: str) -> list[Rule]:
         """The rules whose templates use the field `key`, but those of title patterns."""
@@ -1503,3 +1615,14 @@ def _learned(
 
 def _related(key: str, contact: Contact, threshold: float) -> bool:
     return any(related(key, match_key(own), threshold=threshold) for own in contact.names())
+
+
+async def _drop_values(uow: UnitOfWork, field: FieldId, now: datetime) -> None:
+    """Take the values of `field` off every document, those in the trash too
+    (`document.updated`)."""
+    definitions = await field_definitions(uow)
+    values = await uow.documents.field_values(field)
+    for document in (await uow.documents.find_many(list(values), with_trash=True)).values():
+        document.apply_changes(DocumentChanges(fields={field: None}), definitions, now)
+        await uow.documents.update(document)
+        await uow.outbox.add(document.pull_events())

@@ -29,7 +29,7 @@ from lekto.core.domain.fields import FieldType, Money
 from lekto.core.domain.identifiers import IdentifierKind
 from lekto.core.domain.identity import TokenScope
 from lekto.core.domain.ids import DocumentId, SpaceId, new_id, short_id
-from lekto.core.domain.master_data import TagScope
+from lekto.core.domain.master_data import Assignment, TagScope
 from lekto.core.domain.pipeline import Node, NodeResult, Outcome
 from lekto.core.domain.reasons import written
 from lekto.core.domain.rights import Actor
@@ -941,6 +941,27 @@ async def test_master_data_count_without_the_facets(
     assert data(await call(api, owner, "document_types_list"))["document_types"] == [
         {"name": "Rechnung", "documents": 0}
     ]
+
+
+async def test_a_template_field_shows_as_computed_and_is_not_set(api: Api, scene: Scene) -> None:
+    owner, admin = scene.headers["owner"], Actor((await api.admin()).id)
+    master = api.services.master_data
+    await master.create_field(admin, "Brutto", FieldType.NUMBER, assignment=Assignment.MANUAL)
+    template = "{{ field.brutto | times: 2 }}"
+    await master.create_field(
+        admin, "Doppelt", FieldType.NUMBER, assignment=Assignment.TEMPLATE, template=template
+    )
+    fields = data(await call(api, owner, "fields_list"))["fields"]
+    assert fields == [
+        {"name": "Brutto", "type": "number"},
+        {"name": "Doppelt", "type": "number", "computed": template},
+    ]
+    changed = data(
+        await call(api, owner, "documents_update", id=scene.green, fields={"Brutto": "3"})
+    )
+    assert changed["set"] == {"Brutto": "3", "Doppelt": "6.0"}
+    refused = await call(api, owner, "documents_update", id=scene.green, fields={"Doppelt": "1"})
+    assert "'Doppelt' is computed from its template" in error(refused)
 
 
 async def test_spaces_and_lenses_are_read_by_name(api: Api, scene: Scene) -> None:

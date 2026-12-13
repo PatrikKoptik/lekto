@@ -64,6 +64,7 @@ from lekto.core.services.rules.nodes import ApplyRulesNode
 from lekto.core.services.spaces import SpaceService
 from lekto.core.services.tasks.desk import TaskDesk
 from lekto.core.services.tasks.service import TaskService
+from lekto.core.services.template_fields import TemplateFieldsService
 from lekto.core.services.trash import TrashService
 from lekto.core.services.users import UserService
 from lekto.core.services.webhooks import WebhookDeliveryService, WebhookPolicy, WebhookService
@@ -200,7 +201,19 @@ class World:
 
     @property
     def documents(self) -> DocumentService:
-        return DocumentService(self.uow, self.clock, self.object_store)
+        return DocumentService(
+            self.uow,
+            self.clock,
+            self.object_store,
+            templates=builders.TEMPLATES,
+            pipeline_version="test",
+        )
+
+    @property
+    def template_fields(self) -> TemplateFieldsService:
+        return TemplateFieldsService(
+            self.uow, self.clock, builders.TEMPLATES, pipeline_version="test"
+        )
 
     @property
     def editing(self) -> EditingService:
@@ -477,7 +490,12 @@ async def confirmed(world: World) -> Confirmed:
         DocumentChanges(contact_id=contact.id, document_date=CONFIRMED_ON),
     )
     rules = ApplyRulesNode(
-        world.uow, world.object_store, RegexPatternMatcher(0.2), TEMPLATES, max_text=200_000
+        world.uow,
+        world.object_store,
+        RegexPatternMatcher(0.2),
+        TEMPLATES,
+        max_text=200_000,
+        pipeline_version="test",
     )
     return Confirmed(owner, document, contact.id, world.pipeline({Node.APPLY_RULES: rules}))
 

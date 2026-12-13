@@ -1,6 +1,7 @@
 """Contacts, document types, tags and fields. Why it is built so:
 `.knowledge/architecture/lekto-reasons-rest-schemas.md`."""
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
@@ -9,14 +10,22 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from lekto.adapters.inbound.rest.paths import logo_url
 from lekto.adapters.inbound.rest.schemas.common import Name, NameIn, each_once
-from lekto.adapters.inbound.schemas import FieldJson, MoneyValue, PeriodValue, RequestBody
+from lekto.adapters.inbound.schemas import (
+    FieldJson,
+    MoneyValue,
+    PeriodValue,
+    ReasonOut,
+    RequestBody,
+)
 from lekto.core.domain.appearance import MAX_ICON, ContactLogo, LogoSource, PaletteColor
 from lekto.core.domain.fields import (
     MAX_CHOICES,
     MAX_FIELD_POSITION,
+    MAX_FIELD_TEMPLATE,
     MAX_TYPE_FIELDS,
     FieldDefinition,
     FieldType,
+    template_key,
 )
 from lekto.core.domain.first_runs import Verdict
 from lekto.core.domain.identifiers import (
@@ -39,9 +48,16 @@ from lekto.core.domain.master_data import (
     TagScope,
 )
 from lekto.core.domain.tag_tree import TagTree
+from lekto.core.domain.template_fields import Cause
 from lekto.core.domain.validation import MAX_NAME, MAX_REFERENCES
 from lekto.core.ports.images import LOGO_SIZE
 from lekto.core.services.automation import FieldValue, FieldValues
+from lekto.core.services.template_fields import (
+    COMPUTED_SHOWN,
+    MAX_PREVIEW,
+    ComputedValue,
+    SwitchPreview,
+)
 
 
 class MasterDataOut(BaseModel):
@@ -196,6 +212,30 @@ FieldDescription = Annotated[
         examples=["Gesamtbrutto des Monats, nicht das Grundgehalt; steht als Gesamt-Brutto"],
     ),
 ]
+
+
+FieldTemplate = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=MAX_FIELD_TEMPLATE,
+        description=(
+            "With `assignment` `template`: what Lekto computes the value from, a template as a "
+            "rule's (`SetFieldAction.value`) that also sees `series.previous`, the document "
+            "before in its series, and `related.<type>` (the newest related document of the "
+            "type whose key is `<type>`) and `related_list.<type>` (all of them); each as a "
+            "template sees the document itself, without facts. Checked when saved: unknown "
+            "values (422) and template fields that read each other in a cycle (422)."
+        ),
+        examples=["{{ document_date | shift: '14 days' }}"],
+    ),
+]
+_ASSIGNMENT = (
+    "`auto`: the language model reads it; `manual`: set by hand only, never asked of the model "
+    "(a required one keeps the document open until a person sets it); `template`: Lekto "
+    "computes it from `template` whenever what it reads changes, and nothing else sets it "
+    "(a required one computed empty keeps a new document open)."
+)
 
 
 TitlePattern = Annotated[
@@ -438,6 +478,11 @@ class DocumentTypePatch(RequestBody):
 
 
 class DocumentTypeOut(MasterDataOut):
+    key: str = Field(
+        description="The type in the templates of template fields (`related.<key>`, "
+        "`related_list.<key>`): made from its name as a field's key is.",
+        examples=["entgeltbescheinigung"],
+    )
     description: str | None = Field(examples=["Entgeltbescheinigung"])
     title_pattern: str | None = Field(examples=["Lohn {{ document_date | date: '%Y-%m' }}"])
     group_ids: list[UUID] = Field(description="The document type groups it is in.")
@@ -452,6 +497,7 @@ class DocumentTypeOut(MasterDataOut):
         return cls(
             id=item.id,
             name=item.name,
+            key=template_key(item.name),
             description=item.description,
             title_pattern=item.title_pattern,
             group_ids=sorted(item.group_ids),
@@ -668,11 +714,8 @@ class FieldCreate(RequestBody):
     required: Required = False
     required_document_type_ids: RequiredTypes = Field(default_factory=list)
     description: FieldDescription | None = None
-    assignment: Assignment = Field(
-        default=Assignment.AUTO,
-        description="`auto`: the language model reads it; `manual`: set by hand only, never "
-        "asked of the model (a required one keeps the document open until a person sets it).",
-    )
+    assignment: Assignment = Field(default=Assignment.AUTO, description=_ASSIGNMENT)
+    template: FieldTemplate | None = None
     position: Position = 0
 
 
@@ -705,8 +748,13 @@ class FieldPatch(RequestBody):
     description: FieldDescription | None = None
     assignment: Assignment | None = Field(
         default=None,
-        description="`auto`: the language model reads it; `manual`: set by hand only, never "
-        "asked of the model (a required one keeps the document open until a person sets it).",
+        description=_ASSIGNMENT
+        + " Switched to `template` (409 while a rule sets the field), or with a new template "
+        "or scope, a job computes it anew on every document it applies to; switched back, the "
+        "values stay.",
+    )
+    template: FieldTemplate | None = Field(
+        default=None, description="Left out: as it is; for a field computed from a template."
     )
     position: Position | None = None
 
@@ -736,8 +784,8 @@ class FieldOut(BaseModel):
     id: UUID
     name: str
     key: str = Field(
-        description="The field in templates of rules and title patterns: `field.<key>`, from "
-        "the name (lower case, umlauts as ae/oe/ue, anything else `_`)"
+        description="The field in templates of rules, title patterns and template fields: "
+        "`field.<key>`, from the name (lower case, umlauts as ae/oe/ue, anything else `_`)"
     )
     data_type: FieldType
     document_type_ids: list[UUID] | None
@@ -745,9 +793,9 @@ class FieldOut(BaseModel):
     required: Required
     required_document_type_ids: RequiredTypes
     description: str | None
-    assignment: Assignment = Field(
-        description="`auto`: the language model reads it; `manual`: set by hand only, never "
-        "asked of the model (a required one keeps the document open until a person sets it).",
+    assignment: Assignment = Field(description=_ASSIGNMENT)
+    template: str | None = Field(
+        default=None, description="What Lekto computes it from; null unless `template`."
     )
     position: Position
     created_at: datetime
@@ -774,8 +822,55 @@ class FieldOut(BaseModel):
             required_document_type_ids=sorted(item.required_types),
             description=item.description,
             assignment=item.assignment,
+            template=item.template,
             position=item.position,
             created_at=item.created_at,
+        )
+
+
+class FieldRecomputeOut(BaseModel):
+    documents: int = Field(description="How many documents the field applies to: the job's.")
+
+
+class FieldSwitchIn(RequestBody):
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"template": "{{ document_date | shift: '14 days' }}"}]},
+    )
+
+    template: FieldTemplate
+
+
+class FieldSwitchOut(BaseModel):
+    """What computing the field from `template` would do to the values it has."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {"documents": 312, "checked": 312, "changed": 41, "emptied": 7, "by_person": 3}
+            ]
+        }
+    )
+
+    documents: int = Field(description="The documents with a value for the field.")
+    checked: int = Field(
+        description=f"How many of them were computed: at most {MAX_PREVIEW}; the counts below "
+        "are of these."
+    )
+    changed: int = Field(description="Their value would change.")
+    emptied: int = Field(
+        description="Their value would go: the template misses a value, fails or writes what "
+        "the field cannot read."
+    )
+    by_person: int = Field(description="Their value was set or corrected by a person.")
+
+    @classmethod
+    def of(cls, item: SwitchPreview) -> FieldSwitchOut:
+        return cls(
+            documents=item.documents,
+            checked=item.checked,
+            changed=item.changed,
+            emptied=item.emptied,
+            by_person=item.by_person,
         )
 
 
@@ -861,6 +956,72 @@ class FieldValuesOut(BaseModel):
             counts=dict(values.counts),
             latest=[FieldValueOut.of(value) for value in values.latest],
         )
+
+
+class ComputedSourceOut(BaseModel):
+    """The document whose change a computation followed."""
+
+    document_id: UUID
+    title: str
+
+
+class ComputedValueOut(BaseModel):
+    """A value Lekto computed for a template field: the latest on its document."""
+
+    document_id: UUID
+    title: str
+    document_date: date | None
+    value: FieldJson | None = Field(description="What Lekto wrote; none: the field became empty.")
+    computed_at: datetime
+    cause: Cause = Field(
+        description=(
+            "Why: `intake` while the document was processed; `change` a person changed it "
+            "(`changed`); `update` it changed otherwise (moved, restored, by a rule applied on "
+            "request or an action on many documents); `follow` a document it reads changed "
+            "(`source`); `template` the field's template was saved; `recompute` an admin "
+            "computed the field anew; `space` the members of a space changed."
+        )
+    )
+    changed: list[str] = Field(
+        description="With `change`: what the person changed: `title`, `contact`, "
+        "`document_type`, `topic`, `tags`, `document_date`, a field as `field:<id>`."
+    )
+    source: ComputedSourceOut | None = Field(
+        description="With `follow`: the document whose change it followed, if the caller may "
+        "read it."
+    )
+    empty: ReasonOut | None = Field(
+        description="Why an empty one is empty: its template misses a value "
+        "(`template_field_missing`) or failed (`template_field_failed`)."
+    )
+
+    @classmethod
+    def of(cls, item: ComputedValue) -> ComputedValueOut:
+        document, source = item.document, item.source
+        return cls(
+            document_id=document.id,
+            title=document.title,
+            document_date=document.document_date,
+            value=_json(item.value),
+            computed_at=item.at,
+            cause=item.cause,
+            changed=list(item.changed),
+            source=None
+            if source is None
+            else ComputedSourceOut(document_id=source.id, title=source.title),
+            empty=None if item.empty is None else ReasonOut.of(item.empty),
+        )
+
+
+class FieldComputedOut(BaseModel):
+    latest: list[ComputedValueOut] = Field(
+        description=f"The latest {COMPUTED_SHOWN} values on documents within the caller's "
+        "reach, newest first, each document once."
+    )
+
+    @classmethod
+    def of(cls, items: Sequence[ComputedValue]) -> FieldComputedOut:
+        return cls(latest=[ComputedValueOut.of(item) for item in items])
 
 
 _FIELD_JSON: TypeAdapter[str | bool | MoneyValue | PeriodValue] = TypeAdapter(FieldJson)

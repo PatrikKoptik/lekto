@@ -308,8 +308,11 @@ field_definitions = Table(
     Column("choices", json_type(), nullable=False),
     # What belongs in the field, for the language model.
     Column("description", Text, nullable=True),
-    # `auto` (the language model reads it) or `manual` (set by hand only, `Assignment`).
+    # `auto` (the language model reads it), `manual` (set by hand only) or `template`
+    # (computed from `template`, `Assignment`).
     Column("assignment", Text, nullable=False, server_default=Assignment.AUTO.value),
+    # The template of a field computed from one; null for any other.
+    Column("template", Text, nullable=True),
     # Where it stands among the fields: smaller first, the same by name.
     Column("position", Integer, nullable=False, server_default="0"),
     Column("created_at", UtcDateTime, nullable=False),
@@ -546,6 +549,8 @@ processing_log = Table(
     Column("pipeline_version", Text, nullable=False),
     Column("started_at", UtcDateTime, nullable=False),
     Column("duration_us", BigInteger, nullable=False),
+    # The newest entries of one kind (`ProcessingLog.newest`: computed template fields).
+    Index(None, "model_version", "seq"),
 )
 
 # --- what processing facts keep (`domain.first_runs`): rows go with their document --------------

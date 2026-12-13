@@ -7,14 +7,16 @@ number is a float that writes itself as its exact decimal text, an amount a mapp
 and `currency` that writes itself in the locale (`3.650,00 EUR` in `de`), a date stays a date.
 The filters `datetime`, `currency` and `decimal` format in the locale (Babel); `datetime` takes
 a date without shifting it into a time zone. `json` writes a value as JSON in the forms of the
-API (`fields.field_to_json`), for the bodies of webhooks.
+API (`fields.field_to_json`), for the bodies of webhooks. `shift` and `end_of` reckon with days
+(`dates`): `{{ document_date | shift: '14 days' | end_of: 'month' }}`; a literal argument they
+cannot take is refused when the template is checked.
 
 Why it is built so: `.knowledge/architecture/lekto-reasons-outbound-services.md`.
 """
 
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from functools import lru_cache
@@ -24,10 +26,14 @@ from babel import Locale, UnknownLocaleError
 from babel.dates import format_date
 from babel.numbers import format_currency
 from liquid import BoundTemplate, Environment, FalsyStrictUndefined, Undefined
+from liquid.ast import Node
+from liquid.builtin.expressions import StringLiteral
 from liquid.exceptions import LiquidError, UndefinedError
+from liquid.expression import Expression
 from liquid.extra import Currency, DateTime, Number
 from liquid.filter import liquid_filter
 
+from lekto.core.domain.dates import End, Shift, end_of, parse_end
 from lekto.core.domain.errors import MissingValueError, ValidationError
 from lekto.core.domain.fields import Money, Writing
 from lekto.core.domain.periods import Period
@@ -72,8 +78,11 @@ _MAX_NUMBER = 10**MAX_RESULT
 
 class _Bounded:
     """A filter whose result stops the render once it is larger than `MAX_RESULT`. `before` looks
-    at the arguments of a filter that multiplies in a single call, before it runs. Everything else
-    of the filter (`with_context`, `with_environment`) is the filter's own."""
+    at the arguments of a filter that multiplies in a single call, before it runs. A missing value
+    it is given (but to `default`), as the value or an argument, stays missing: writing it fails
+    the render, `default` and `{% if %}` take its place (Liquid's arithmetic would count it as
+    0, `date` write nothing). Everything else of the filter (`with_context`, `with_environment`)
+    is the filter's own."""
 
     def __init__(
         self, name: str, inner: Callable[..., object], before: _Before | None = None
@@ -86,6 +95,10 @@ class _Bounded:
         return getattr(self._inner, attribute)
 
     def __call__(self, left: object, *args: Any, **kwargs: Any) -> object:
+        if self._name not in _TAKES_MISSING:
+            for value in (left, *args, *kwargs.values()):
+                if isinstance(value, Undefined):
+                    return value
         if self._before is not None:
             self._before(self._name, left, *args)
         result = self._inner(left, *args, **kwargs)
@@ -94,6 +107,9 @@ class _Bounded:
 
 
 type _Before = Callable[..., None]
+
+_TAKES_MISSING = frozenset({"default"})
+"""The filters a missing value is given to as it is."""
 
 
 def _check_result(name: str, result: object) -> None:
@@ -171,6 +187,87 @@ class _Json:
         return json.dumps(_plain(value), ensure_ascii=False)
 
 
+def _day(name: str, left: object) -> date:
+    """The date a filter of days is given: a date, or a day in ISO 8601 (`2026-11-25`), as a
+    template writes one."""
+    match left:
+        case datetime():
+            return left.date()
+        case date():
+            return left
+        case str():
+            try:
+                return date.fromisoformat(left.strip())
+            except ValueError:
+                pass
+    raise ValidationError(f"invalid template: {name!r} takes a date, not {_text(left)!r:.40}")
+
+
+class _Shift:
+    """`shift`: a date moved by days, weeks, months or years (`dates.Shift`): `'14 days'`,
+    `'-3 months'`. A missing date stays missing."""
+
+    name = "shift"
+
+    def __call__(self, left: object, by: object = None) -> object:
+        shift, day = _shifted(self.name, by), _day(self.name, left)
+        try:
+            return shift.of(day)
+        except ValidationError as error:
+            raise ValidationError(f"invalid template: {self.name}: {error}") from None
+
+
+class _EndOf:
+    """`end_of`: the last day of the month, quarter or year of a date (`dates.end_of`). A missing
+    date stays missing."""
+
+    name = "end_of"
+
+    def __call__(self, left: object, period: object = None) -> object:
+        return end_of(_day(self.name, left), _end(self.name, period))
+
+
+def _shifted(name: str, by: object) -> Shift:
+    try:
+        return Shift.parse(by if isinstance(by, str) else "")
+    except ValidationError as error:
+        raise ValidationError(f"invalid template: {name}: {error}") from None
+
+
+def _end(name: str, period: object) -> End:
+    try:
+        return parse_end(period if isinstance(period, str) else "")
+    except ValidationError as error:
+        raise ValidationError(f"invalid template: {name}: {error}") from None
+
+
+_ARGUMENTS: Mapping[str, Callable[[str, object], object]] = {"shift": _shifted, "end_of": _end}
+"""The filters whose literal argument is checked with the template."""
+
+
+def _check_arguments(nodes: Iterable[Node]) -> None:
+    """Refuse a filter of `_ARGUMENTS` without its argument or with a literal one it cannot
+    take; an argument from a value is checked when the template renders."""
+    for node in nodes:
+        for expression in node.expressions():
+            for part in _parts(expression):
+                for filter in getattr(part, "filters", None) or ():
+                    check = _ARGUMENTS.get(filter.name)
+                    if check is None:
+                        continue
+                    if not filter.args:
+                        check(filter.name, None)
+                    elif isinstance(argument := filter.args[0].value, StringLiteral):
+                        check(filter.name, argument.value)
+        _check_arguments(node.children(None, include_partials=False))  # type: ignore[arg-type]
+
+
+def _parts(expression: Expression) -> Iterator[Expression]:
+    yield expression
+    for child in expression.children():
+        yield from _parts(child)
+
+
 def _plain(value: object) -> object:
     match value:
         case Undefined():
@@ -209,6 +306,8 @@ class LiquidTemplateRenderer(TemplateRenderer):
         )
         environment.filters["decimal"] = Number(default_locale=self._locale)
         environment.filters["json"] = _Json()
+        environment.filters["shift"] = _Shift()
+        environment.filters["end_of"] = _EndOf()
         for name, inner in list(environment.filters.items()):
             environment.filters[name] = _Bounded(name, inner, _BEFORE.get(name))
         self._environment = environment
@@ -224,6 +323,7 @@ class LiquidTemplateRenderer(TemplateRenderer):
         unknown = sorted(set(parsed.filter_names()) - set(self._environment.filters))
         if unknown:
             raise ValidationError(f"invalid template: unknown filter {unknown[0]!r}")
+        _check_arguments(parsed.nodes)
         return frozenset(parsed.global_variable_paths())
 
     def render(self, template: str, values: Mapping[str, TemplateValue]) -> str:

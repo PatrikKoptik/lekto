@@ -113,6 +113,7 @@ def api_context(container: Container, settings: Settings, services: Services) ->
         updates=services.updates,
         configuration=services.configuration,
         automation=services.automation,
+        template_fields=services.template_fields,
         event_bus=container.event_bus,
         wakeup=container.wakeup,
         refs=container.refs,

@@ -219,6 +219,9 @@ REJUDGE = "rejudge"
 """`model_version` of the `judge` entry with which judging again starts a run once a name or an
 identifier became known (`services._rejudge`), the contact or type in its input: the run carries
 on the run before it, as a confirmation does."""
+TEMPLATE_FIELDS = "fields:template"
+"""`model_version` of a `fields` log entry in which Lekto computed template fields
+(`domain.template_fields`): beside processing, by its rules, or after a change."""
 CHOSEN_SPACE = "space_id"
 """Key of the space a person chose, in the input of a `PERSON_SPACE` entry and the output of a
 `PERSON` entry."""
@@ -256,7 +259,7 @@ ENDPOINT = "endpoint"
 """Keys of a model node's input: whether the text was shortened for the model, the model and
 where the document went. The judge repeats them from `signal_llm` (`MODEL_RUN`)."""
 MODEL_RUN = (TRUNCATED, MODEL, ENDPOINT)
-OUTSIDE_PIPELINE = frozenset({RULES_CHANGE, RULES_APPLY, PERSON_SPACE, REJUDGE})
+OUTSIDE_PIPELINE = frozenset({RULES_CHANGE, RULES_APPLY, PERSON_SPACE, REJUDGE, TEMPLATE_FIELDS})
 """Log entries written outside processing (or, judging again, before its run); they say nothing
 about a node's state."""
 

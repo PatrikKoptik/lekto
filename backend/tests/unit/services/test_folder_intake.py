@@ -502,7 +502,9 @@ async def test_a_document_rule_looks_at_the_folder_a_document_came_from(world: W
                 add_tags(tagged.id),
             ),
         )
-    step = ApplyRulesNode(world.uow, world.object_store, matcher, TEMPLATES, max_text=200_000)
+    step = ApplyRulesNode(
+        world.uow, world.object_store, matcher, TEMPLATES, max_text=200_000, pipeline_version="test"
+    )
     pipeline = world.pipeline({Node.APPLY_RULES: step})
     _drop(world, "kunden/a/post/brief.pdf")
     _drop(world, "archiv/2026/akte.pdf")

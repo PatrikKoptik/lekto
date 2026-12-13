@@ -48,11 +48,13 @@ MAX_TOPICS = 100
 
 class Assignment(StrEnum):
     """Who sets a value: Lekto's classification (`auto`: the signals propose it, the model is
-    asked for it) or only a person or a rule (`manual`: values no document shows, such as the
-    number stamped on the paper copy)."""
+    asked for it), only a person or a rule (`manual`: values no document shows, such as the
+    number stamped on the paper copy), or, for fields only, nobody: Lekto computes it from the
+    field's template (`template`, `domain.template_fields`)."""
 
     AUTO = "auto"
     MANUAL = "manual"
+    TEMPLATE = "template"
 
 
 class TagScope(StrEnum):
@@ -529,6 +531,8 @@ class Tag(MasterData):
     def _check(self) -> None:
         if self.parent_id == self.id:
             raise ValidationError(because(ReasonCode.TAG_OWN_PARENT))
+        if self.assignment is Assignment.TEMPLATE:
+            raise ValidationError(because(ReasonCode.TEMPLATE_FIELDS_ONLY))
         if self.scope.is_group and self.assignment is not Assignment.MANUAL:
             raise ValidationError(because(ReasonCode.GROUPS_MANUAL))
         if self.closed_at is not None and self.scope is not TagScope.DOCUMENT:

@@ -18,6 +18,7 @@ from lekto.core.ports.clock import Clock
 from lekto.core.ports.repository import DocumentFilter
 from lekto.core.ports.unit_of_work import UnitOfWork, UnitOfWorkFactory
 from lekto.core.services._access import load_actor, load_lister, visible_space
+from lekto.core.services._template_fields import queue_recompute_space
 from lekto.core.services.rules.references import (
     disable_rules,
     pause_intake_rules_into,
@@ -146,12 +147,14 @@ class SpaceService:
 
     async def set_member(self, actor: Actor, id: SpaceId, member: UserId, role: SpaceRole) -> Space:
         """Add `member` or change their role: editors and admins; in a personal space its user
-        and admins. The member is an active user."""
+        and admins. The member is an active user. Template fields that read other documents
+        are computed anew (who reads a document decides what they see of others)."""
         async with self._uow() as uow:
             space = await _members_space(uow, await load_actor(uow, actor), id)
             await _active_user(uow, member)
             space.set_member(member, role)
             await uow.spaces.update(space)
+            await queue_recompute_space(uow, space.id, self._clock.now())
             await uow.commit()
         return space
 
@@ -168,6 +171,7 @@ class SpaceService:
                 space = await _members_space(uow, user, id)
             space.remove_member(member)
             await uow.spaces.update(space)
+            await queue_recompute_space(uow, space.id, self._clock.now())
             await uow.commit()
         return space
 

@@ -800,6 +800,14 @@ class DocumentRepository(Repository[DocumentId, Document], Protocol):
         """As `query_visible`, over every document (for admins)."""
         ...
 
+    async def ages(
+        self, filter: DocumentFilter, *, limit: int
+    ) -> list[tuple[DocumentId, date | None, datetime]]:
+        """Where the documents `filter` matches stand in time (`relations.age`): each one's id,
+        document date and when it came in, at most `limit`, over every document (as `query`),
+        in no order; read without the documents (a series a template field reads)."""
+        ...
+
     async def count(self, filter: DocumentFilter, user: UserId | None) -> int:
         """How many documents match `filter` that the user may read (as `query_visible`;
         None: every document)."""
@@ -1119,6 +1127,11 @@ class ProcessingLog(Protocol):
 
     async def list_for(self, document: DocumentId) -> list[NodeRun]:
         """All entries of the document in the order they were appended."""
+        ...
+
+    async def newest(self, model_version: str, *, limit: int) -> list[NodeRun]:
+        """The entries of every document with `model_version`, the newest first, at most
+        `limit`."""
         ...
 
 

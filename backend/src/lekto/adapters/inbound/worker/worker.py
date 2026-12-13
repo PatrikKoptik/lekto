@@ -58,6 +58,7 @@ from lekto.core.services.pipeline import PipelineService
 from lekto.core.services.push import PushService
 from lekto.core.services.rules.retroactive import RuleApplicationService
 from lekto.core.services.tasks.service import TaskService
+from lekto.core.services.template_fields import TemplateFieldsService
 from lekto.core.services.updates import UpdateService
 from lekto.core.services.webhooks import WebhookDeliveryService
 
@@ -124,8 +125,10 @@ class Worker:
         folders: FolderIntakeService | None = None,
         push: PushService | None = None,
         updates: UpdateService | None = None,
+        template_fields: TemplateFieldsService | None = None,
     ) -> None:
         self._pipeline = pipeline
+        self._template_fields = template_fields
         self._master_data = master_data
         self._mail = mail
         self._folders = folders
@@ -289,8 +292,8 @@ class Worker:
     def _job_services(self) -> tuple[_JobRunner, ...]:
         """The services that run jobs, in the order a free worker loop asks them (one list for
         `_job_kinds` and `_run_job`): the cleanup first, a mailbox's fetch and a folder's run
-        before the pipeline, the pipeline, rule applications and changes of many documents before
-        the index, training late, the look for a newer Lekto last."""
+        before the pipeline, the pipeline, the template fields, rule applications and changes of
+        many documents before the index, training late, the look for a newer Lekto last."""
         services: tuple[_JobRunner | None, ...] = (
             self._maintenance,
             self._tasks,
@@ -298,6 +301,7 @@ class Worker:
             self._folders,
             self._push,
             self._pipeline,
+            self._template_fields,
             self._rules,
             self._bulk,
             self._indexing,

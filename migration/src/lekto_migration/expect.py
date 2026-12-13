@@ -69,12 +69,14 @@ REFERENCES = {
 @dataclass(frozen=True)
 class FieldInfo:
     """A Lekto field as it is or will be: its type, its options, the document types it is
-    bound to (by name; None: global)."""
+    bound to (by name; None: global), whether Lekto computes it from a template (`computed`:
+    nothing else sets it)."""
 
     name: str
     data_type: str
     choices: tuple[str, ...] = ()
     document_types: frozenset[str] | None = None
+    computed: bool = False
 
 
 @dataclass
@@ -160,6 +162,7 @@ def field_infos(plan: Plan, directory: Directory, snapshot: Snapshot) -> dict[st
                 str(found.get("data_type") or "text"),
                 tuple(found.get("choices") or ()),
                 None if bound is None else frozenset(types.get(str(i), "") for i in bound),
+                computed=found.get("assignment") == "template",
             )
         else:
             data_type = target.type or _natural_type(section, entry, snapshot, target)
@@ -280,6 +283,7 @@ def expect(document: dict[str, Any], context: Context) -> Expected:
     expected.contact_groups = frozenset(collected.many["contact_groups"])
     expected.type_groups = frozenset(collected.many["type_groups"])
     _bound_fields(expected, context)
+    _computed_fields(expected, context)
     expected.review = tuple(collected.reviews)
     return expected
 
@@ -524,6 +528,17 @@ def _bound_fields(expected: Expected, context: Context) -> None:
             del expected.fields[name]
             expected.notes.append(
                 f"'{name}' applies only to some document types: its value is not taken over"
+            )
+
+
+def _computed_fields(expected: Expected, context: Context) -> None:
+    """A field Lekto computes from its template gets no value: nothing else sets it."""
+    for name in list(expected.fields):
+        info = context.fields.get(norm(name))
+        if info is not None and info.computed:
+            del expected.fields[name]
+            expected.notes.append(
+                f"'{name}' is computed from its template in Lekto: its value is not taken over"
             )
 
 

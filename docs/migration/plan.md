@@ -84,7 +84,8 @@ uploader's.
 
 A group target puts the document's contact (or type) in it. A topic is set after Lekto processed
 the document, and enabled at the contact. A field bound to document types only takes values of
-documents of those types.
+documents of those types. A field Lekto computes from its template takes none: the migration
+leaves it to Lekto and notes it.
 
 ## Conflicts
 

@@ -26,9 +26,13 @@ from lekto.adapters.inbound.rest.schemas.master_data import (
     DocumentTypeOut,
     DocumentTypePatch,
     FieldAssignmentsIn,
+    FieldComputedOut,
     FieldCreate,
     FieldOut,
     FieldPatch,
+    FieldRecomputeOut,
+    FieldSwitchIn,
+    FieldSwitchOut,
     FieldValuesOut,
     IdentifierAttach,
     IdentifierIn,
@@ -50,6 +54,7 @@ from lekto.core.ports.repository import CountBy
 from lekto.core.services.automation import VALUES_DAYS, VALUES_SHOWN
 from lekto.core.services.logos import LOGO_MAX_SIZE, LOGO_TYPE
 from lekto.core.services.master_data import MasterDataService
+from lekto.core.services.template_fields import COMPUTED_SHOWN
 
 MASTER_DATA_AREA = area(TokenRight.MASTER_DATA_READ, TokenRight.MASTER_DATA_WRITE)
 
@@ -631,6 +636,7 @@ async def create_field(body: FieldCreate, user: CurrentUser, context: Context) -
         required_document_type_ids=[DocumentTypeId(id) for id in body.required_document_type_ids],
         description=body.description,
         assignment=body.assignment,
+        template=body.template,
         position=body.position,
     )
     return FieldOut.of(item)
@@ -663,13 +669,30 @@ async def field_values(id: UUID, user: CurrentUser, context: Context) -> FieldVa
     return FieldValuesOut.of(await context.automation.field_values(user, FieldId(id)))
 
 
+@fields.get(
+    "/{id}/computed",
+    openapi_extra=right(TokenRight.DOCUMENTS_READ),
+    summary="What Lekto computed for a template field",
+    description=(
+        f"The latest {COMPUTED_SHOWN} values Lekto computed for a field from its template, on "
+        "documents within the caller's reach, each document once: the value, when and why. "
+        "Read from the documents' logs (`fields:template` entries)."
+    ),
+    response_model=FieldComputedOut,
+    responses=problem_responses(401, 404, 422),
+)
+async def computed_values(id: UUID, user: CurrentUser, context: Context) -> FieldComputedOut:
+    return FieldComputedOut.of(await context.template_fields.computed_values(user, FieldId(id)))
+
+
 @fields.patch(
     "/{id}",
     summary="Change a field definition",
     description=(
-        ADMINS_ONLY + " Name, description, choices, scope and position; the data type "
-        "stays. Values documents use are never changed: removing a used choice or narrowing "
-        "the scope past documents with values is a conflict (409)."
+        ADMINS_ONLY + " Name, description, choices, scope, who sets it (with its template) and "
+        "position; the data type stays. Values documents use are never changed: removing a used "
+        "choice or narrowing the scope past documents with values is a conflict (409). A field "
+        "computed from a template is computed anew on the documents (`template`)."
     ),
     response_model=FieldOut,
     responses=problem_responses(401, 403, 404, 409, 422),
@@ -695,16 +718,55 @@ async def change_field(id: UUID, body: FieldPatch, user: CurrentUser, context: C
         ),
         description=body.description if "description" in body.model_fields_set else UNSET,
         assignment=body.assignment,
+        template=body.template if "template" in body.model_fields_set else UNSET,
         position=body.position,
     )
     return FieldOut.of(item)
+
+
+@fields.post(
+    "/{id}/recompute",
+    status_code=202,
+    summary="Compute a template field anew",
+    description=(
+        ADMINS_ONLY + " A job computes the field from its template on every document it "
+        "applies to; no rule runs, a changed value sends `document.updated`. Lekto does this "
+        "itself when what a template reads changes. 422 for a field not computed from a "
+        "template."
+    ),
+    response_model=FieldRecomputeOut,
+    responses=problem_responses(401, 403, 404, 422),
+)
+async def recompute_field(id: UUID, user: CurrentUser, context: Context) -> FieldRecomputeOut:
+    return FieldRecomputeOut(documents=await context.template_fields.recompute(user, FieldId(id)))
+
+
+@fields.post(
+    "/{id}/switch-preview",
+    summary="What computing a field from a template would change",
+    description=(
+        ADMINS_ONLY + " Before switching a field to a template, or changing its template: of "
+        "the documents with a value, how many would change, become empty or had their value "
+        "from a person. Nothing is stored. 422 for a template the field cannot have (as `PATCH` "
+        "checks it)."
+    ),
+    response_model=FieldSwitchOut,
+    responses=problem_responses(401, 403, 404, 422),
+)
+async def preview_field_switch(
+    id: UUID, body: FieldSwitchIn, user: CurrentUser, context: Context
+) -> FieldSwitchOut:
+    preview = await context.template_fields.preview_switch(user, FieldId(id), body.template)
+    return FieldSwitchOut.of(preview)
 
 
 @fields.delete(
     "/{id}",
     status_code=204,
     summary="Delete a field definition",
-    description=ADMINS_ONLY + " Only while no document has a value for it (409).",
+    description=ADMINS_ONLY
+    + " Only while no document has a value for it (409), and no template field reads it (409); "
+    "a field computed from a template goes with its values.",
     responses=problem_responses(401, 403, 404, 409, 422),
 )
 async def delete_field(id: UUID, user: CurrentUser, context: Context) -> None:

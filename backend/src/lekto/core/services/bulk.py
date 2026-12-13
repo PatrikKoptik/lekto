@@ -344,6 +344,8 @@ class BulkService:
             definition = await uow.fields.find(action.field)
         if definition is None:
             return because(ReasonCode.SKIP_NOT_AVAILABLE)
+        if definition.is_computed:  # switched to a template since the start
+            return because(ReasonCode.FIELD_IS_TEMPLATE, name=definition.name)
         value = None if action.value is None else field_from_json(definition, action.value)
         if document.fields.get(action.field) == value:
             return False
@@ -403,7 +405,8 @@ async def _check_action(uow: UnitOfWork, user: User, action: BulkAction) -> Bulk
     action names that does not exist; for a space, as moving one document checks it
     (`move_target`): NotFoundError for one the person neither sees nor hands over to,
     SpaceWriteDeniedError for one they only read; ValidationError for a field value that does
-    not fit its field (as given now, `field_from_input`)."""
+    not fit its field (as given now, `field_from_input`), and for a template field (nothing but
+    its template sets it)."""
     for tag in sorted(action.add | action.remove):
         await uow.tags.get(tag)
     if action.topic is not None:
@@ -416,6 +419,8 @@ async def _check_action(uow: UnitOfWork, user: User, action: BulkAction) -> Bulk
         await move_target(uow, user, action.space)
     if action.field is not None:
         definition = await uow.fields.get(action.field)
+        if definition.is_computed:
+            raise ValidationError(because(ReasonCode.FIELD_IS_TEMPLATE, name=definition.name))
         if action.value is not None:
             value = field_to_json(field_from_input(definition, action.value))
             return replace(action, value=value)

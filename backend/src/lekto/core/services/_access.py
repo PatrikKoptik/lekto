@@ -288,7 +288,10 @@ async def checked_changes(
     not have written yet.
     NotFoundError if a contact, type, tag or topic it refers to does not exist,
     ValidationError for a tag that does not describe documents (a group, a topic) or a topic
-    that is none."""
+    that is none, and for a value of a template field other than the document's (nothing but
+    its template sets it, `FIELD_IS_TEMPLATE`)."""
+    if changes.fields:
+        await _no_template_fields(uow, changes, document)
     if not isinstance(changes.contact_id, Unset) and changes.contact_id is not None:
         await uow.contacts.get(changes.contact_id)
     if not isinstance(changes.document_type_id, Unset) and changes.document_type_id is not None:
@@ -304,6 +307,19 @@ async def checked_changes(
     if not isinstance(changes.topic_id, Unset) and changes.topic_id is not None:
         tree.require(changes.topic_id, TagScope.TOPIC)
     return await _fitted_topic(uow, changes, document, actor)
+
+
+async def _no_template_fields(
+    uow: UnitOfWork, changes: DocumentChanges, document: Document | None
+) -> None:
+    """ValidationError if `changes` give a template field another value than `document` has: a
+    client that sends a document's values back unchanged passes."""
+    for id, value in changes.fields.items():
+        definition = await uow.fields.find(id)
+        if definition is None or not definition.is_computed:
+            continue
+        if document is None or document.fields.get(id) != value:
+            raise ValidationError(because(ReasonCode.FIELD_IS_TEMPLATE, name=definition.name))
 
 
 async def _fitted_topic(

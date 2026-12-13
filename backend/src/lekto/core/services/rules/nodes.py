@@ -24,16 +24,19 @@ from lekto.core.domain.ids import DocumentTypeId, FieldId, SpaceId
 from lekto.core.domain.json_value import JsonObject, JsonValue, as_list
 from lekto.core.domain.links import Links
 from lekto.core.domain.mail_intake import OriginRole
+from lekto.core.domain.master_data import Assignment
 from lekto.core.domain.pipeline import RULES, TRIGGER, Node, NodeResult, NodeRun, Outcome
 from lekto.core.domain.reasons import Reason, ReasonCode, because, reasons_to_json
 from lekto.core.domain.rule_planner import Mode
 from lekto.core.domain.rules import Rule, Trigger
 from lekto.core.domain.sorting import sort_key
+from lekto.core.domain.template_fields import Cause, Computed
 from lekto.core.ports.object_store import ObjectStore
 from lekto.core.ports.patterns import PatternMatcher
 from lekto.core.ports.templates import TemplateRenderer
 from lekto.core.ports.unit_of_work import UnitOfWork, UnitOfWorkFactory
 from lekto.core.services._access import field_definitions
+from lekto.core.services._template_fields import compute_document, log_computed
 from lekto.core.services.inbox import MODEL_NODES, latest_entries
 from lekto.core.services.rules.running import (
     BACK_AND_FORTH,
@@ -66,16 +69,17 @@ class ApplyRulesNode:
     If they file the document into another space, that space's rules run next on it, and so
     on: each space a document enters runs its rules, each at most once in the chain; rules
     that would file it back into a space it was in stop the chain, uncertain ("rules move it
-    back and forth"); after a person decided that is only reported.
+    back and forth"); after a person decided that is only reported. The template fields are
+    computed before the rules and again after them (`_template_fields`).
 
     The text is loaded and the patterns of every rule the chain may meet run here, outside any
     transaction; the rules are evaluated and applied when the result is stored, on the state
     that is stored. Conflicts, refused actions and forced reviews make the node uncertain: the
     document waits in the inbox before it is filed. So does a required field set by hand that
-    has no value after the rules (`.knowledge/architecture/fields.md`), and a rule's request through
-    a webhook whose owner may not read the document, unless a person decided in this run (it is only
-    reported then). The requests the rules send go when the document is filed (`FileNode`), from
-    the output's `sends`.
+    has no value after the rules (`.knowledge/architecture/fields.md`), a required template
+    field computed empty, and a rule's request through a webhook whose owner may not read the
+    document, unless a person decided in this run (it is only reported then). The requests
+    the rules send go when the document is filed (`FileNode`), from the output's `sends`.
 
     A rule whose steps ask a webhook (`steps`) has the node hand the request to a task and wait
     (`Delegation`): the chain is first walked on a copy of the document; while a rule waits for
@@ -91,16 +95,19 @@ class ApplyRulesNode:
         templates: TemplateRenderer,
         *,
         max_text: int,
+        pipeline_version: str,
         desk: TaskDesk | None = None,
         links: Links | None = None,
     ) -> None:
         """`desk`: places the tasks of steps that ask (without, no rule asks); `links`
-        (`LEKTO_PUBLIC_URL`): the document's link in what a step asks with."""
+        (`LEKTO_PUBLIC_URL`): the document's link in what a step asks with;
+        `pipeline_version`: in the log entry of the template fields computed."""
         self._uow = uow
         self._store = store
         self._matcher = matcher
         self._templates = templates
         self._max_text = max_text
+        self._version = pipeline_version
         self._desk = desk
         self._links = links
 
@@ -117,6 +124,7 @@ class ApplyRulesNode:
             prepared,
             self._matcher,
             self._templates,
+            self._version,
             desk=self._desk if asks else None,
             links=self._links,
         )
@@ -142,6 +150,7 @@ class RulesResult:
     prepared: Prepared
     matcher: PatternMatcher
     templates: TemplateRenderer
+    version: str
     desk: TaskDesk | None = None
     links: Links | None = None
 
@@ -186,6 +195,8 @@ class RulesResult:
         Stops where a rule waits for an answer or the node fails."""
         definitions = await field_definitions(uow)
         typed = await _mail_type(uow, document, log, definitions, now)
+        # The rules see the template fields computed; what they change computes them again.
+        await compute_document(uow, self.templates, document, now, definitions=definitions)
         earlier = [space for space in chain_before(log) if space != document.space_id]
         visited = [*earlier, document.space_id]
         first = True
@@ -308,7 +319,15 @@ class RulesResult:
             )
         else:
             result = NodeResult(outcome=Outcome.OK, model_version=RULES, input=input, output=output)
-        return _Chain(_waiting_for_hand(document, definitions, result), asks, waiting, failed=False)
+        computed = await compute_document(
+            uow, self.templates, document, now, definitions=definitions
+        )
+        if not probe:
+            await log_computed(
+                uow, document, computed, {}, Cause.INTAKE, version=self.version, now=now, every=True
+            )
+        result = _waiting_for_hand(document, definitions, result, computed)
+        return _Chain(result, asks, waiting, failed=False)
 
 
 MAIL_TYPE = "mail_type"
@@ -387,19 +406,29 @@ def _merged(output: JsonObject, more: JsonObject) -> JsonObject:
 
 
 def _waiting_for_hand(
-    document: Document, definitions: Mapping[FieldId, FieldDefinition], result: NodeResult
+    document: Document,
+    definitions: Mapping[FieldId, FieldDefinition],
+    result: NodeResult,
+    computed: Computed | None = None,
 ) -> NodeResult:
     """`result`, uncertain with a check for each required field set by hand that neither a
-    person nor a rule has given a value: the person enters it in the inbox."""
+    person nor a rule has given a value: the person enters it in the inbox; and for each
+    required template field computed empty (`computed`), with why: the person gives what its
+    template misses."""
+    empty = {} if computed is None else computed.empty
     waiting = [
         FieldCheck(
             field=field_key(definition.id),
             outcome=Outcome.UNCERTAIN,
             confidence=0,
-            reasons=(because(ReasonCode.FIELD_BY_HAND_MISSING, field=definition.name),),
+            reasons=(
+                empty[definition.id]
+                if definition.is_computed
+                else because(ReasonCode.FIELD_BY_HAND_MISSING, field=definition.name),
+            ),
         )
         for definition in sorted(definitions.values(), key=lambda item: sort_key(item.name))
-        if not definition.is_read
+        if (definition.assignment is Assignment.MANUAL or definition.id in empty)
         and definition.applies_to(document.document_type_id)
         and definition.is_required_for(document.document_type_id)
         and definition.id not in document.fields
