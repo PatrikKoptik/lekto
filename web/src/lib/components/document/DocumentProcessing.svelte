@@ -35,7 +35,7 @@
 		type Node
 	} from '#lib/pipeline.ts';
 	import { changesOf, headlineOf } from '#lib/run-summary.ts';
-	import { glance, runNumbers, runTokens, startedAgain } from '#lib/runs.ts';
+	import { glance, lastOf, runNumbers, runTokens, startedAgain } from '#lib/runs.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { decidedBy, matrixOf, verdictOf } from '#lib/signal-matrix.ts';
 	import { list, object } from '#lib/signals.ts';
@@ -302,7 +302,7 @@
 		return stepSummary(
 			entry.node,
 			entry.state,
-			entry.done.entries.at(-1),
+			lastOf(entry.done.entries),
 			waiting ? 'review' : 'completed',
 			lookup
 		);
@@ -330,7 +330,7 @@
 	function readingOf(node: Node): string | null {
 		const step = steps.find((entry) => entry.node === node);
 		if (!step) return null;
-		const entry = step.done.entries.at(-1);
+		const entry = lastOf(step.done.entries);
 		const started = entry?.started_at ?? step.state?.started_at ?? null;
 		const finished = entry
 			? new Date(new Date(entry.started_at).getTime() + entry.duration_ms).toISOString()

@@ -18,6 +18,20 @@ type Lane = components['schemas']['Lane'];
 type LogEntry = components['schemas']['LogEntry'];
 type ProcessingStatus = components['schemas']['ProcessingStatus'];
 
+/** The kinds of entries written beside a node's run that say nothing about how it ended: what
+ * Lekto computed for template fields after its run (`fields:template`). */
+const BESIDE: ReadonlySet<string> = new Set(['fields:template']);
+
+/** Whether `entry` was written beside its node's run (`BESIDE`). */
+export function beside(entry: LogEntry): boolean {
+	return BESIDE.has(entry.model_version ?? '');
+}
+
+/** A node's last entry that tells how it ended: none written beside it (`beside`). */
+export function lastOf(entries: readonly LogEntry[]): LogEntry | undefined {
+	return entries.findLast((entry) => !beside(entry));
+}
+
 /** The runs in the log and the current one, the latest first. */
 export function runNumbers(entries: readonly LogEntry[], current: number): number[] {
 	return [...new Set([current, ...entries.map((entry) => entry.run)])].sort((a, b) => b - a);
@@ -49,7 +63,8 @@ export interface NodeRun {
 
 /**
  * What `node` did in `run`: its entries of that run, or, if the run did not start it again
- * (`again` false), those of the latest earlier run that ran it.
+ * (`again` false), those of the latest earlier run that ran it, with the entries written beside
+ * it in `run` after them.
  */
 export function nodeRun(
 	entries: readonly LogEntry[],
@@ -58,16 +73,19 @@ export function nodeRun(
 	again: boolean
 ): NodeRun {
 	const own = entries.filter((entry) => entry.node === node && entry.run === run);
-	if (own.length > 0 || again) return { entries: own, from: null };
-	const before = entries.filter((entry) => entry.node === node && entry.run < run);
-	if (before.length === 0) return { entries: [], from: null };
+	if (own.some((entry) => !beside(entry)) || again) return { entries: own, from: null };
+	const before = entries.filter(
+		(entry) => entry.node === node && entry.run < run && !beside(entry)
+	);
+	if (before.length === 0) return { entries: own, from: null };
 	const from = Math.max(...before.map((entry) => entry.run));
-	return { entries: before.filter((entry) => entry.run === from), from };
+	return { entries: [...before.filter((entry) => entry.run === from), ...own], from };
 }
 
-/** A node's state at the end of a past run, by its last entry; null if it did not run. */
+/** A node's state at the end of a past run, by its last entry (`lastOf`); null if it did not
+ * run. */
 export function stateOf(node: Node, entries: readonly LogEntry[]): NodeState | null {
-	const last = entries.at(-1);
+	const last = lastOf(entries);
 	if (!last) return null;
 	const finished = new Date(new Date(last.started_at).getTime() + last.duration_ms);
 	return {
@@ -90,7 +108,7 @@ export function pastStatus(
 ): ProcessingStatus {
 	const again = startedAgain(entries, graph, run);
 	const nodes = [...new Set(entries.map((entry) => entry.node))];
-	const last = nodes.map((node) => nodeRun(entries, node, run, again.has(node)).entries.at(-1));
+	const last = nodes.map((node) => lastOf(nodeRun(entries, node, run, again.has(node)).entries));
 	if (last.some((entry) => entry?.node === 'file' && entry.run === run && entry.outcome === 'ok'))
 		return 'completed';
 	if (last.some((entry) => entry?.outcome === 'failed')) return 'failed';

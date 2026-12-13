@@ -4,6 +4,7 @@ import type { Processing } from '#lib/pipeline.ts';
 import {
 	glance,
 	glanceSeconds,
+	lastOf,
 	nodeRun,
 	pastStatus,
 	runNumbers,
@@ -80,6 +81,20 @@ describe('nodeRun', () => {
 		expect(ocr.from).toBe(1);
 		expect(ocr.entries).toEqual([LOG[1]]);
 		expect(nodeRun(LOG, 'ocr', 3, false).from).toBe(1);
+	});
+
+	it('keeps the earlier run of a node beside which Lekto computed template fields', () => {
+		const computed = entry('fields', 3, 'ok', '2026-10-15T08:00:00Z', {
+			model_version: 'fields:template'
+		});
+		const log = [...LOG, computed];
+		// Run 3 did not run the fields: what they read in run 2 stays, the computation after it.
+		const fields = nodeRun(log, 'fields', 3, false);
+		expect(fields.from).toBe(2);
+		expect(fields.entries).toEqual([LOG[5], computed]);
+		// It says nothing about how the step ended.
+		expect(stateOf('fields', fields.entries)?.outcome).toBe('uncertain');
+		expect(lastOf([computed])).toBeUndefined();
 	});
 
 	it('gives nothing for a node started again that did not run', () => {
