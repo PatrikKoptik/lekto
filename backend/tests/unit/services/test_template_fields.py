@@ -361,6 +361,30 @@ async def test_a_new_template_field_is_computed_on_the_documents_there_are(
         await setup.world.template_fields.recompute(setup.admin, gross.id)
 
 
+async def test_a_scope_sent_unchanged_computes_nothing_anew(setup: Setup) -> None:
+    gross = await setup.field("Brutto")
+    document = await setup.document(fields={gross.id: Decimal(1)})
+    double = await setup.field("Doppelt", "{{ field.brutto | times: 2 }}")
+    await setup.settle()
+    async with setup.world.uow() as uow:
+        stored = await uow.documents.get(document.id)
+        stored.fields.pop(double.id)
+        await uow.documents.update(stored)
+        await uow.commit()
+    # Renamed, the whole field sent back as the web UI sends it: no job over its documents.
+    await setup.world.master_data.change_field(
+        setup.admin, double.id, name="Zweifach", document_type_ids=None
+    )
+    await setup.settle()
+    assert await setup.value(document, double) is None
+    # A scope that changes does compute it anew.
+    other = await setup.world.master_data.create_document_type(setup.admin, "Rechnung")
+    await setup.world.master_data.change_field(setup.admin, double.id, document_type_ids=[other.id])
+    await setup.world.master_data.change_field(setup.admin, double.id, document_type_ids=None)
+    await setup.settle()
+    assert await setup.value(document, double) == Decimal(2)
+
+
 async def test_switching_to_a_template_says_what_changes_then_replaces_the_values(
     setup: Setup,
 ) -> None:

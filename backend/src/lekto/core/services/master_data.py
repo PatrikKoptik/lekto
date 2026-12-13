@@ -706,9 +706,11 @@ class MasterDataService:
         required for narrow with it); required (global) or the types it is required for. The
         data type never changes. ConflictError if values are in use."""
         old_keys: list[str] = []
+        old_scopes: list[frozenset[DocumentTypeId] | None] = []
 
         def change(definition: FieldDefinition) -> None:
             old_keys.append(definition.key)
+            old_scopes.append(definition.document_type_ids)
             if name is not None:
                 definition.rename(name)
 
@@ -766,10 +768,11 @@ class MasterDataService:
             if definition.is_computed or definition.key != old_key:
                 definitions = {**await field_definitions(uow), definition.id: definition}
                 await check_templates(uow, self._templates, definitions, definition)
+            # A scope sent unchanged (a client sends the whole field) computes nothing anew.
             if definition.is_computed and (
                 was is not Assignment.TEMPLATE
                 or before != definition.template
-                or not isinstance(document_type_ids, Unset)
+                or definition.document_type_ids != old_scopes[0]
             ):
                 await queue_recompute(uow, self._now(), field=definition.id)
 
