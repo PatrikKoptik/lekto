@@ -403,7 +403,7 @@
 					{/if}
 				</div>
 			{/if}
-		{:else if assignment === 'auto'}
+		{:else}
 			<Field.Field>
 				<HintLabel
 					for="field-def-description"
