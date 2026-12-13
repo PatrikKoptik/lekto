@@ -315,3 +315,63 @@ describe('a template that sets a field', () => {
 		expect(previews.at(-1)).toMatchObject({ document_id: 'd1', field_id: 'f1' });
 	});
 });
+
+describe("a template field's template", () => {
+	const types = [
+		{ id: PAYSLIP, key: 'lohnabrechnung', name: 'Lohnabrechnung' },
+		{ id: 'contract', key: 'vertrag', name: 'Vertrag', relation_target: true }
+	];
+	// Not saved yet: no id; the preview asks by its data type.
+	const due = {
+		...field('', 'Fällig', 'faellig', [PAYSLIP]),
+		data_type: 'date',
+		assignment: 'template'
+	} as unknown as FieldDefinition;
+	const brutto = {
+		...field('f1', 'LA_Brutto', 'la_brutto', null),
+		assignment: 'template'
+	} as unknown as FieldDefinition;
+
+	it('is previewed by its data type, with the documents of its types and what it sees of others', async () => {
+		const user = userEvent.setup();
+		render(TemplateInput, {
+			props: {
+				id: 'v',
+				maxlength: 4000,
+				label: 'Template',
+				value: "{{ document_date | shift: '14 days' }}",
+				purpose: 'field',
+				target: due,
+				types,
+				documentTypes: [PAYSLIP],
+				fields: [brutto]
+			}
+		});
+		await waitFor(() =>
+			expect(previews.at(-1)).toMatchObject({ purpose: 'field', data_type: 'date' })
+		);
+		expect(previews.at(-1)).not.toHaveProperty('field_id');
+		await user.click(await screen.findByRole('button', { name: m.template_editor_open() }));
+		const sheet = await screen.findByRole('dialog');
+		expect(await within(sheet).findByText('Lohn März')).toBeTruthy();
+		expect(listed[0].searchParams.getAll('document_type_id')).toEqual([PAYSLIP]);
+		// A computed field is marked; the series and the related documents have their sections.
+		const row = within(sheet).getByRole('button', {
+			name: m.template_insert({ name: 'LA_Brutto' })
+		});
+		expect(within(row).getByText(m.field_computed())).toBeTruthy();
+		expect(within(sheet).getByText('series.previous.field.la_brutto')).toBeTruthy();
+		// Documents refer to a contract: it is offered without the reference having one.
+		expect(within(sheet).getByText('related.vertrag.title')).toBeTruthy();
+		expect(within(sheet).queryByText('related.lohnabrechnung.title')).toBeNull();
+		await user.click(
+			within(sheet).getByRole('button', {
+				name: m.template_insert({ name: m.template_value_related_list({ type: 'Vertrag' }) })
+			})
+		);
+		expect(
+			((await within(sheet).findByLabelText(m.template_editor())) as HTMLTextAreaElement).value
+		).toContain('{{ related_list.vertrag }}');
+		expect(within(sheet).getByRole('button', { name: 'end_of' })).toBeTruthy();
+	});
+});

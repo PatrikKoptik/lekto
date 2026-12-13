@@ -18,18 +18,21 @@
 	import { searchTyped } from '#lib/document-search.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
-	// The document a template is shown with. At first the newest of the type (a title pattern's),
-	// else the newest the user may read; typing searches the words of all documents (without a
-	// search index: the titles of the newest).
+	// The document a template is shown with. At first the newest of the type (a title pattern's)
+	// or of the types (a template field's), else the newest the user may read; typing searches
+	// the words of all documents (without a search index: the titles of the newest).
 	let {
 		value = $bindable(null),
 		documentType,
+		documentTypes = null,
 		preselect = true,
 		label,
 		exclude
 	}: {
 		value?: Reference | null;
 		documentType?: string | null;
+		/** The types to choose from first, in place of `documentType` (a template field's). */
+		documentTypes?: readonly string[] | null;
 		/** Whether the newest document is chosen at first (a template's example); without, the
 		 * newest are only fetched once the list opens. */
 		preselect?: boolean;
@@ -51,20 +54,20 @@
 	});
 
 	$effect(() => {
-		const kind = documentType ?? null;
+		const kinds = documentTypes?.length ? [...documentTypes] : documentType ? [documentType] : null;
 		if (!preselect && !open) return;
 		let current = true;
-		const newest = async (type: string | null) =>
+		const newest = async (types: string[] | null) =>
 			(
 				await unwrap(
 					api.GET('/api/v1/documents', {
-						params: { query: { limit: 50, document_type_id: type ? [type] : undefined } }
+						params: { query: { limit: 50, document_type_id: types ?? undefined } }
 					})
 				)
 			).items.map(short);
 		void (async () => {
 			try {
-				let items = kind ? await newest(kind) : [];
+				let items = kinds ? await newest(kinds) : [];
 				if (items.length === 0) items = await newest(null);
 				if (!current) return;
 				recent = items;

@@ -8,8 +8,13 @@
 	import { fieldTypeLabel } from '#lib/fields.ts';
 	import type { FieldDefinition } from '#lib/masterdata.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
-	import { previewError } from '#lib/templates/preview.ts';
-	import { usableFields, type TemplatePurpose } from '#lib/templates/values.ts';
+	import { previewError, targetParams } from '#lib/templates/preview.ts';
+	import {
+		otherNames,
+		usableFields,
+		type TemplatePurpose,
+		type TypeKey
+	} from '#lib/templates/values.ts';
 	import IconButton from '#lib/components/IconButton.svelte';
 
 	// A template (Liquid) of a rule or a title pattern in a small field: coloured, with completion
@@ -18,7 +23,9 @@
 	// not saved yet (the fields for every type, and `extraFields`: those it is created with),
 	// else that type's fields. `fields` are the field definitions where the page holds them
 	// already (a rule's lookup); without them they are fetched once. `target`: the field a rule's
-	// action sets with the template; what it renders is read as that field's type has it.
+	// action sets with the template, or the template field it computes (one not saved yet has no
+	// id); what it renders is read as that field's type has it. A template field's sees other
+	// documents too (`types`: for `related.<key>`; `documentTypes`: the reference's types).
 	let {
 		id,
 		value = $bindable(''),
@@ -30,7 +37,9 @@
 		maxlength,
 		purpose = 'rule',
 		steps = [],
-		target = null
+		target = null,
+		types = [],
+		documentTypes = null
 	}: {
 		id: string;
 		value?: string;
@@ -47,8 +56,12 @@
 		purpose?: TemplatePurpose;
 		/** A rule's step: the names of the steps before it that ask (`steps.<name>`). */
 		steps?: readonly string[];
-		/** The field the template sets (a rule's action). */
+		/** The field the template sets (a rule's action) or computes (a template field). */
 		target?: FieldDefinition | null;
+		/** A template field's: the document types, for `related.<key>`. */
+		types?: readonly TypeKey[];
+		/** A template field's: the types whose documents the reference is chosen from first. */
+		documentTypes?: readonly string[] | null;
 	} = $props();
 
 	let loaded = $state<FieldDefinition[]>([]);
@@ -98,7 +111,7 @@
 						template,
 						document_type_id: kind,
 						purpose,
-						...(field ? { field_id: field.id } : {})
+						...targetParams(field)
 					}
 				})
 			).then(
@@ -132,6 +145,7 @@
 			{maxlength}
 			{purpose}
 			{steps}
+			others={purpose === 'field' ? otherNames(types, usable) : []}
 			class="min-w-0 flex-1"
 		/>
 		<IconButton class="shrink-0" label={m.template_editor_open()} onclick={() => (editing = true)}>
@@ -153,5 +167,7 @@
 	{purpose}
 	{steps}
 	{target}
+	{types}
+	{documentTypes}
 	onapply={(next) => (value = next)}
 />

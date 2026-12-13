@@ -6,6 +6,8 @@
  * Why it is built so: `.knowledge/architecture/lekto-reasons-web-rules.md`.
  */
 
+import type { TemplatePurpose } from '#lib/templates/values.ts';
+
 export type TokenKind =
 	| 'delimiter'
 	| 'tag'
@@ -88,7 +90,11 @@ export const FILTERS: readonly { name: string; insert: string }[] = [
 	{ name: 'decimal', insert: 'decimal' },
 	{ name: 'plus', insert: 'plus: 1' },
 	{ name: 'minus', insert: 'minus: 1' },
-	{ name: 'round', insert: 'round: 2' }
+	{ name: 'times', insert: 'times: 2' },
+	{ name: 'divided_by', insert: 'divided_by: 2' },
+	{ name: 'round', insert: 'round: 2' },
+	{ name: 'shift', insert: "shift: '14 days'" },
+	{ name: 'end_of', insert: "end_of: 'month'" }
 ];
 
 /** Writes a value as JSON: for the body of a webhook, where every value is written with it
@@ -96,16 +102,20 @@ export const FILTERS: readonly { name: string; insert: string }[] = [
 const JSON_FILTER = { name: 'json', insert: 'json' };
 
 /** The filters to offer in a template of this purpose. */
-export function filtersFor(
-	purpose: 'rule' | 'webhook'
-): readonly { name: string; insert: string }[] {
+export function filtersFor(purpose: TemplatePurpose): readonly { name: string; insert: string }[] {
 	return purpose === 'webhook' ? [JSON_FILTER, ...FILTERS] : FILTERS;
 }
 
-/** The filters offered as chips in the editor of a template of this purpose. */
-export function filterChipsFor(purpose: 'rule' | 'webhook'): { name: string; insert: string }[] {
+/** The filters offered as chips in the editor of a template of this purpose: a template
+ * field's computes, the others write text. */
+export function filterChipsFor(purpose: TemplatePurpose): { name: string; insert: string }[] {
 	const offered = filtersFor(purpose);
-	const names = purpose === 'webhook' ? [JSON_FILTER.name, ...FILTER_CHIPS] : FILTER_CHIPS;
+	const names =
+		purpose === 'webhook'
+			? [JSON_FILTER.name, ...FILTER_CHIPS]
+			: purpose === 'field'
+				? FIELD_FILTER_CHIPS
+				: FILTER_CHIPS;
 	return names.map((name) => offered.find((filter) => filter.name === name)!);
 }
 
@@ -113,11 +123,25 @@ export function filterChipsFor(purpose: 'rule' | 'webhook'): { name: string; ins
 export const FILTER_CHIPS = [
 	'date',
 	'datetime',
+	'shift',
 	'default',
 	'upcase',
 	'truncate',
 	'replace',
 	'join'
+];
+
+/** The filters offered as chips in the editor of a template field's template. */
+export const FIELD_FILTER_CHIPS = [
+	'shift',
+	'end_of',
+	'plus',
+	'minus',
+	'times',
+	'divided_by',
+	'round',
+	'default',
+	'date'
 ];
 
 /** The parts of `template` to colour, in order; plain text between them is left out. */
@@ -273,7 +297,7 @@ export function completionSpot(text: string, cursor: number): Spot | null {
 	if (/\|\s*$/.test(lead)) return { kind: 'filter', from, value };
 	if (/(?:^|[^\w.])field\.$/.test(lead)) return { kind: 'field', from, value };
 	if (/(?:^|[^\w.])steps\.$/.test(lead)) return { kind: 'step', from, value };
-	const path = /(?:^|[^\w.])(facts\.(?:\w+\.)*)$/.exec(lead);
+	const path = /(?:^|[^\w.])((?:facts|series|related|related_list)\.(?:\w+\.)*)$/.exec(lead);
 	if (path) return { kind: 'path', from, value, path: path[1] };
 	if (lead.endsWith('.')) return null;
 	if (!value && /^-?\s*$/.test(lead)) return { kind: 'tag', from, value };

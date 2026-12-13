@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { m } from '#lib/paraglide/messages.js';
-import { templateNames } from './values.ts';
+import { fieldOf } from '#lib/testing/master-data.ts';
+import { isList, otherNames, templateNames } from './values.ts';
 
 describe('the values of a template', () => {
 	it('names the answers of the steps before that ask in a rule', () => {
@@ -22,5 +23,40 @@ describe('the values of a template', () => {
 
 	it('gives a webhook the task besides', () => {
 		expect(templateNames('webhook').map((entry) => entry.name)).toContain('task.token');
+	});
+});
+
+describe('what a template field sees of other documents', () => {
+	const fields = [
+		fieldOf({ id: 'brutto', key: 'brutto' }),
+		fieldOf({ id: 'laufzeit', key: 'laufzeit', document_type_ids: ['vertrag'] })
+	];
+	const types = [{ id: 'vertrag', key: 'vertrag', name: 'Vertrag', relation_target: true }];
+
+	it('names the document before in the series and the related ones by the key of their type', () => {
+		const names = otherNames(types, fields).map((entry) => entry.name);
+		expect(names).toContain('series.previous.title');
+		expect(names).toContain('series.previous.field.brutto');
+		expect(names).toContain('related.vertrag.document_date');
+		expect(names).toContain('related.vertrag.field.laufzeit');
+		expect(names).toContain('related_list.vertrag');
+		expect(otherNames([], fields).some((entry) => entry.name.startsWith('related'))).toBe(false);
+	});
+
+	it('knows no steps, and sees the other documents beside its own values', () => {
+		const others = otherNames(types, fields);
+		const names = templateNames('field', ['flow'], others).map((entry) => entry.name);
+		expect(names).toContain('contact');
+		expect(names).toContain('related.vertrag.title');
+		expect(names.some((name) => name.startsWith('steps.'))).toBe(false);
+		expect(templateNames('rule').some((entry) => entry.name.startsWith('series.'))).toBe(false);
+	});
+
+	it('joins the tags of another document, not a list of documents', () => {
+		expect(isList('tags')).toBe(true);
+		expect(isList('series.previous.tags')).toBe(true);
+		expect(isList('related.vertrag.tags')).toBe(true);
+		expect(isList('related_list.vertrag')).toBe(false);
+		expect(isList('series.previous.title')).toBe(false);
 	});
 });
