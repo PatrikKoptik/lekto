@@ -12,7 +12,7 @@ import { NODE_LABELS } from '#lib/node-labels.ts';
 import { m } from '#lib/paraglide/messages.js';
 import { labelled, reasonsText } from '#lib/reasons.ts';
 import type { GraphNode, Node } from '#lib/pipeline.ts';
-import { nodeRun, startedAgain } from '#lib/runs.ts';
+import { lastOf as lastEntry, nodeRun, startedAgain } from '#lib/runs.ts';
 import { list, object, person, text } from '#lib/signals.ts';
 import { byPerson, confirmationOf } from '#lib/step-summary.ts';
 import { stuck, type Step } from '#lib/steps.ts';
@@ -46,7 +46,7 @@ export interface ShownRun {
 const UNSURE = new Set(['uncertain', 'failed']);
 
 const lastOf = (steps: readonly Step[], node: Node) =>
-	steps.find((step) => step.node === node)?.done.entries.at(-1);
+	lastEntry(steps.find((step) => step.node === node)?.done.entries ?? []);
 
 const checksOf = (entry: LogEntry | undefined): Json[] =>
 	list(object(entry?.output).fields).map(object);
@@ -82,7 +82,7 @@ export function headlineOf(
 			return review(run, steps, space, lookup, viewer);
 		case 'failed': {
 			const failed = stuck(steps);
-			const first = failed[0]?.done.entries.at(-1);
+			const first = lastEntry(failed[0]?.done.entries ?? []);
 			return {
 				tone: 'red',
 				title: m.run_failed({ run: run.number, steps: names(failed) }),
@@ -99,7 +99,9 @@ export function headlineOf(
 }
 
 function through(run: ShownRun, steps: readonly Step[], lookup: Lookup | null): string {
-	const confirmed = steps.find((step) => step.overruled === 'confirmed')?.done.entries.at(-1);
+	const confirmed = lastEntry(
+		steps.find((step) => step.overruled === 'confirmed')?.done.entries ?? []
+	);
 	const confirmation = confirmed ? confirmationOf(confirmed) : null;
 	if (confirmation) {
 		const name = viaToken(person(confirmation.by, lookup), confirmation.via);
@@ -210,7 +212,7 @@ export function changesOf(
 	if (before < 0) return null;
 	const at = (run: number) => {
 		const again = startedAgain(entries, graph, run);
-		const last = (node: Node) => nodeRun(entries, node, run, again.has(node)).entries.at(-1);
+		const last = (node: Node) => lastEntry(nodeRun(entries, node, run, again.has(node)).entries);
 		return { judge: last('judge'), fields: last('fields'), ocr: last('ocr') };
 	};
 	const then = at(before);

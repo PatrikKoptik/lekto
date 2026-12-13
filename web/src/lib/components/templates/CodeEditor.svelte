@@ -22,6 +22,7 @@
 		maxlength,
 		purpose = 'rule',
 		steps = [],
+		others = [],
 		class: className = ''
 	}: {
 		id: string;
@@ -40,6 +41,8 @@
 		purpose?: TemplatePurpose;
 		/** A rule's step: the names of the steps before it that ask (`steps.<name>`). */
 		steps?: readonly string[];
+		/** A template field's: what it sees of other documents (`otherNames`). */
+		others?: readonly { name: string; label: string }[];
 		class?: string;
 	} = $props();
 
@@ -57,7 +60,7 @@
 				value: untrack(() => value),
 				onchange: (next) => (value = next),
 				completions: () => ({
-					names: templateNames(purpose, steps),
+					names: templateNames(purpose, steps, others),
 					fields: fields.map((field) => ({ key: field.key, name: field.name })),
 					filters: filtersFor(purpose)
 				}),

@@ -22,16 +22,20 @@
 	import type { EditorHandle } from '#lib/templates/codemirror.ts';
 	import { TEMPLATES_GUIDE } from '#lib/templates/guide.ts';
 	import { filterChipsFor, insertFilter, insertValue } from '#lib/templates/liquid.ts';
+	import { targetParams } from '#lib/templates/preview.ts';
+	import ComputedBadge from '#lib/components/ComputedBadge.svelte';
 	import {
 		factNames,
-		LIST_NAMES,
+		isList,
 		TEMPLATE_NAMES,
 		TEMPLATE_NAME_LABELS,
 		WEBHOOK_TEMPLATE_NAMES,
 		WEBHOOK_TEMPLATE_NAME_LABELS,
 		stepNames,
-		type TemplatePurpose
+		type TemplatePurpose,
+		type TypeKey
 	} from '#lib/templates/values.ts';
+	import EmptyNote from '#lib/components/EmptyNote.svelte';
 	import SectionTitle from '#lib/components/page/SectionTitle.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.ts';
 	import { mergeProps } from 'bits-ui';
@@ -41,7 +45,8 @@
 	// The template editor, from the right: the template large, shown with a reference document;
 	// its values and fields to insert with a click, each with what the document has; filters as
 	// chips; the result below. "Apply" hands the template back, closing it drops the draft. The
-	// editor takes the focus itself once loaded.
+	// editor takes the focus itself once loaded. A template field's (`purpose` `field`) shows what
+	// it sees of other documents too: the one before in the series, the related ones by type.
 	let {
 		open = $bindable(false),
 		value,
@@ -52,6 +57,9 @@
 		purpose = 'rule',
 		steps = [],
 		target = null,
+		types = [],
+		others = [],
+		documentTypes = null,
 		onapply
 	}: {
 		open?: boolean;
@@ -65,8 +73,16 @@
 		purpose?: TemplatePurpose;
 		/** A rule's step: the names of the steps before it that ask (`steps.<name>`). */
 		steps?: readonly string[];
-		/** The field the template sets (a rule's action): the result is read as its type has it. */
+		/** The field the template sets (a rule's action) or computes (a template field; one not
+		 * saved yet has no id): the result is read as its type has it. */
 		target?: FieldDefinition | null;
+		/** A template field's: the document types, for `related.<key>`. */
+		types?: readonly TypeKey[];
+		/** A template field's: what it sees of other documents, with every field they may have
+		 * (`otherNames`). */
+		others?: readonly { name: string; label: string }[];
+		/** A template field's: the types whose documents the reference is chosen from first. */
+		documentTypes?: readonly string[] | null;
 		onapply: (value: string) => void;
 	} = $props();
 
@@ -97,7 +113,7 @@
 		const template = draft;
 		const document = reference?.id ?? null;
 		const kind = documentType ?? null;
-		const field = target?.id ?? null;
+		const field = target;
 		const current = previewed();
 		const timer = setTimeout(() => {
 			void unwrap(
@@ -107,7 +123,7 @@
 						document_id: document,
 						document_type_id: kind,
 						purpose,
-						...(field ? { field_id: field } : {})
+						...targetParams(field)
 					}
 				})
 			).then(
@@ -132,8 +148,27 @@
 			.map((path) => ({ name: path, label: factLabels.get(path) ?? path }))
 	);
 
+	// What a template field's template sees of other documents: the one before in the series
+	// with the fields, and the related ones of the types the reference document has or documents
+	// refer to.
+	const series = $derived([
+		{ name: 'series.previous.title', label: m.template_value_previous_document() },
+		...others.filter(
+			(other) =>
+				other.name === 'series.previous.document_date' ||
+				other.name.startsWith('series.previous.field.')
+		)
+	]);
+	const relatedTypes = $derived(
+		types.filter(
+			(type) =>
+				type.relation_target ||
+				Object.keys(preview?.values ?? {}).some((path) => path.startsWith(`related.${type.key}.`))
+		)
+	);
+
 	function insert(path: string) {
-		handle?.edit((text, from, to) => insertValue(text, from, to, path, LIST_NAMES.has(path)));
+		handle?.edit((text, from, to) => insertValue(text, from, to, path, isList(path)));
 	}
 
 	function filter(text: string) {
@@ -169,6 +204,7 @@
 					{maxlength}
 					{purpose}
 					{steps}
+					{others}
 					invalid={Boolean(preview?.error)}
 					large
 					autofocus
@@ -207,7 +243,7 @@
 
 			<div class="flex flex-col gap-1.5">
 				<span class="text-sm font-medium">{m.template_reference()}</span>
-				<ReferencePicker bind:value={reference} {documentType} />
+				<ReferencePicker bind:value={reference} {documentType} {documentTypes} />
 			</div>
 
 			<section class="flex flex-col gap-1.5" aria-labelledby="{id}-values">
@@ -248,9 +284,59 @@
 					<SectionTitle size="card" level={3} id="{id}-fields">{m.template_fields()}</SectionTitle>
 					<Card as="ul" size="flush" class="divide-y overflow-hidden">
 						{#each fields as field (field.id)}
-							{@render row(`field.${field.key}`, field.name)}
+							{@render row(
+								`field.${field.key}`,
+								field.name,
+								false,
+								field.assignment === 'template'
+							)}
 						{/each}
 					</Card>
+				</section>
+			{/if}
+			{#if purpose === 'field'}
+				<section class="flex flex-col gap-1.5" aria-labelledby="{id}-series">
+					<SectionTitle
+						size="card"
+						level={3}
+						id="{id}-series"
+						tip={{ name: m.template_series(), text: m.template_series_info() }}
+					>
+						{m.template_series()}
+					</SectionTitle>
+					<Card as="ul" size="flush" class="divide-y overflow-hidden">
+						{#each series as other (other.name)}
+							{@render row(other.name, other.label)}
+						{/each}
+					</Card>
+				</section>
+				<section class="flex flex-col gap-1.5" aria-labelledby="{id}-related">
+					<SectionTitle
+						size="card"
+						level={3}
+						id="{id}-related"
+						tip={{ name: m.template_related(), text: m.template_related_info() }}
+					>
+						{m.template_related()}
+					</SectionTitle>
+					{#if relatedTypes.length === 0}
+						<EmptyNote size="line">{m.template_related_none()}</EmptyNote>
+					{:else}
+						<Card as="ul" size="flush" class="divide-y overflow-hidden">
+							{#each relatedTypes as type (type.id)}
+								{@render row(
+									`related.${type.key}.title`,
+									m.template_value_related_document({ type: type.name })
+								)}
+								<!-- A list of documents: no value to show. -->
+								{@render row(
+									`related_list.${type.key}`,
+									m.template_value_related_list({ type: type.name }),
+									true
+								)}
+							{/each}
+						</Card>
+					{/if}
 				</section>
 			{/if}
 		</div>
@@ -307,7 +393,7 @@
 	}}
 />
 
-{#snippet row(path: string, name: string, unknown = false)}
+{#snippet row(path: string, name: string, unknown = false, computed = false)}
 	{@const shown = preview?.values && !unknown ? (preview.values[path] ?? null) : undefined}
 	<li>
 		<button
@@ -316,7 +402,10 @@
 			aria-label={m.template_insert({ name })}
 			onclick={() => insert(path)}
 		>
-			<span class="truncate">{name}</span>
+			<span class="flex min-w-0 items-center gap-1.5">
+				<span class="truncate">{name}</span>
+				{#if computed}<ComputedBadge />{/if}
+			</span>
 			<span class="tpl-variable truncate font-mono text-xs">{path}</span>
 			{#if shown !== undefined}
 				<span

@@ -27,6 +27,7 @@
 		type Missing,
 		type RuleModel
 	} from '#lib/rules/model.ts';
+	import { formatList, quoted } from '#lib/i18n.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { TIMEOUT_MINUTES } from '#lib/tasks.ts';
 	import TagPicker from '#lib/components/TagPicker.svelte';
@@ -83,6 +84,14 @@
 		(lookup.webhooks ?? [])
 			.filter((webhook) => webhook.owner_id === session.user?.id)
 			.map((webhook) => ({ value: webhook.id, label: webhook.name }))
+	);
+
+	// A template field is Lekto's: no rule sets it (those left out are named).
+	const settable = $derived(lookup.fields.filter((entry) => entry.assignment !== 'template'));
+	const computedNames = $derived(
+		lookup.fields
+			.filter((entry) => entry.assignment === 'template')
+			.map((entry) => quoted(entry.name))
 	);
 
 	const field = $derived(
@@ -197,7 +206,7 @@
 				aria-label={m.rule_condition_field()}
 				aria-invalid={(invalid && !action.field_id) || undefined}
 				value={action.field_id}
-				options={withChoice(namedOptions(lookup.fields), action.field_id)}
+				options={withChoice(namedOptions(settable), action.field_id)}
 				onchange={(id) => {
 					if (action.type !== 'set_field') return;
 					const chosen = lookup.fields.find((entry) => entry.id === id) ?? null;
@@ -206,6 +215,11 @@
 					action.templated = chosen ? isTemplated(chosen, action.value) : undefined;
 				}}
 			/>
+			{#if computedNames.length > 0 && !action.field_id}
+				<p class="text-meta text-muted-foreground">
+					{m.computed_left_out({ names: formatList(computedNames) })}
+				</p>
+			{/if}
 			{#if action.field_id}
 				<ValueInput
 					{field}

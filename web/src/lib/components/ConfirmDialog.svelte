@@ -1,10 +1,12 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import ConfirmFooter from '#lib/components/ConfirmFooter.svelte';
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.ts';
 	import { reportError } from '#lib/errors.ts';
 
 	// Asks before a destructive action. The action runs on confirm; the dialog closes when it
-	// succeeds and stays open (with the error as a toast) when it fails.
+	// succeeds and stays open (with the error as a toast) when it fails. `children` stands below
+	// the description: what the action does in figures.
 	let {
 		open = $bindable(false),
 		title,
@@ -13,7 +15,8 @@
 		confirmLabel,
 		destructive = true,
 		returnTo = null,
-		onconfirm
+		onconfirm,
+		children
 	}: {
 		open?: boolean;
 		title: string;
@@ -25,6 +28,7 @@
 		/** Where the focus goes when the dialog closes; by default back to what opened it. */
 		returnTo?: HTMLElement | null;
 		onconfirm: () => Promise<void>;
+		children?: Snippet;
 	} = $props();
 
 	let busy = $state(false);
@@ -63,6 +67,7 @@
 				<AlertDialog.Description>{description}</AlertDialog.Description>
 			{/if}
 		</AlertDialog.Header>
+		{@render children?.()}
 		<ConfirmFooter label={confirmLabel} {busy} {destructive} onconfirm={confirm} />
 	</AlertDialog.Content>
 </AlertDialog.Root>

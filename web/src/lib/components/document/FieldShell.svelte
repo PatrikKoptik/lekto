@@ -6,6 +6,7 @@
 	import { formatNumber } from '#lib/i18n.ts';
 	import { chosen, namedAs, resolveNew } from '#lib/candidates.ts';
 	import type { Candidate, Known } from '#lib/candidates.ts';
+	import ComputedBadge from '#lib/components/ComputedBadge.svelte';
 	import ContactAvatar from '#lib/components/ContactAvatar.svelte';
 	import CandidateList from '#lib/components/document/CandidateList.svelte';
 	import SourceChip, { SOURCE_CHIP } from '#lib/components/document/SourceChip.svelte';
@@ -41,6 +42,7 @@
 		active = false,
 		required = false,
 		byHand = false,
+		computed = false,
 		hint = null,
 		onfocus,
 		onjump,
@@ -69,6 +71,8 @@
 		required?: boolean;
 		/** Set by hand only: never read from the document, so it has no quote. */
 		byHand?: boolean;
+		/** Computed from a template: marked so, never read, so it has no quote. */
+		computed?: boolean;
 		/** What belongs in the field (its description), under its name. */
 		hint?: string | null;
 		onfocus: (key: string | null) => void;
@@ -172,9 +176,12 @@
 {/snippet}
 
 {#snippet labelText()}
-	{label}{#if required}<span class="text-destructive" aria-hidden="true">&nbsp;*</span><span
-			class="sr-only"
+	{label}{#if computed}&nbsp;<ComputedBadge />{/if}{#if required}<span
+			class="text-destructive"
+			aria-hidden="true"
 		>
+			&nbsp;*
+		</span><span class="sr-only">
 			({m.field_required()})
 		</span>{/if}
 {/snippet}
@@ -262,7 +269,7 @@
 		{/if}
 		{#if byHand}
 			<p class="text-sm text-muted-foreground">{m.review_by_hand()}</p>
-		{:else if !quoted}
+		{:else if !quoted || computed}
 			<!-- Never quoted (the topic): no missing quote to tell. -->
 		{:else if kind === 'none'}
 			<p
@@ -301,7 +308,7 @@
 				{/if}
 				{#if places.length > 0}
 					{@render chips()}
-				{:else if kind === 'none' && quoted}
+				{:else if kind === 'none' && quoted && !computed}
 					<span class="text-xs text-muted-foreground">{m.source_without()}</span>
 				{/if}
 			</span>

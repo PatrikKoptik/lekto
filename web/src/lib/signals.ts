@@ -6,6 +6,8 @@
  * the space whose rules ran when it arrived there.
  */
 import type { components } from '#lib/api/schema.ts';
+import { fieldText } from '#lib/card-fields.ts';
+import { causeText, emptyText } from '#lib/computed.ts';
 import { describeValue, fieldLabel } from '#lib/describe.ts';
 import { formatNumber, formatPercent } from '#lib/i18n.ts';
 import { labelOfKind, printed } from '#lib/identifiers.ts';
@@ -205,6 +207,35 @@ const LABEL_TEXTS: Record<string, (inputs: { label: string }) => string> = {
 	unknown: m.log_label_unknown
 };
 
+/** What Lekto computed for template fields: why, then each field with its value, or why it is
+ * empty. */
+function computedRows(entry: LogEntry, lookup: Lookup | null): SummaryRow[] {
+	const input = object(entry.input);
+	const output = object(entry.output);
+	const empty = object(output.empty);
+	const cause = causeText(
+		{
+			cause: String(input.cause) as Parameters<typeof causeText>[0]['cause'],
+			changed: list(input.changed).map(String),
+			source: null
+		},
+		(part) => fieldLabel(part, lookup)
+	);
+	return [
+		row(m.computed_cause_label(), [{ text: cause }]),
+		...Object.entries(object(output.values)).map(([key, value]) => {
+			const field = lookup?.fields.find((entry) => `field:${entry.id}` === key);
+			const shown =
+				value === null || value === undefined
+					? (emptyText(empty[key] as Parameters<typeof emptyText>[0]) ?? m.computed_empty())
+					: field
+						? fieldText(value, field)
+						: describeValue(value, lookup);
+			return row(fieldLabel(key, lookup), [{ text: shown }]);
+		})
+	];
+}
+
 /** The label the model gave for each value the fields node read, and whether the value stands
  * by it; only recorded, without a colour. None for checks without one. */
 function labels(output: Json, lookup: Lookup | null): SummaryRow[] {
@@ -292,6 +323,9 @@ function stepText(step: Json, lookup: Lookup | null): string {
  * only why one abstained stands here. */
 export function signalSummary(entry: LogEntry, lookup: Lookup | null): SummaryRow[] {
 	if (entry.node === 'judge') return judged(object(entry.output), lookup);
+	if (entry.node === 'fields' && entry.model_version === 'fields:template') {
+		return computedRows(entry, lookup);
+	}
 	if (entry.node === 'fields') return labels(object(entry.output), lookup);
 	if (entry.node === 'apply_rules') return rules(entry, lookup);
 	if (!(SIGNAL_NODES as readonly string[]).includes(entry.node)) return [];

@@ -40,8 +40,56 @@ export const TEMPLATE_NAME_LABELS: Record<TemplateName, () => string> = {
 	pages: m.template_value_pages
 };
 
-/** Who a template is for: a rule or title pattern, or a webhook's body (JSON, more values). */
-export type TemplatePurpose = 'rule' | 'webhook';
+/** Who a template is for: a rule or title pattern, a webhook's body (JSON, more values), or a
+ * template field (what it sees of other documents too, no steps). */
+export type TemplatePurpose = 'rule' | 'webhook' | 'field';
+
+/** A document type as a template field's template names it (`related.<key>`). */
+export interface TypeKey {
+	id: string;
+	key: string;
+	name: string;
+	/** Whether documents refer to those of the type (a contract). */
+	relation_target?: boolean;
+}
+
+/** The values of another document a template field's template writes, by their names: the
+ * main ones and its fields. */
+const OTHER_NAMES = ['title', 'contact', 'document_type', 'document_date', 'tags'] as const;
+
+/** What a template field's template sees of other documents: the one before in the series
+ * (`series.previous.…`), with `own`, the fields of the field's types (all `fields` without
+ * them); of each of `types` the newest related document (`related.<key>.…`, with the fields of
+ * its type among `fields`) and all of them (`related_list.<key>`, a list). */
+export function otherNames(
+	types: readonly TypeKey[],
+	fields: readonly FieldDefinition[],
+	own: readonly FieldDefinition[] = fields
+): { name: string; label: string }[] {
+	const of = (
+		prefix: string,
+		fields: readonly FieldDefinition[],
+		name: (value: string) => string
+	) => [
+		...OTHER_NAMES.map((value) => ({
+			name: `${prefix}.${value}`,
+			label: name(TEMPLATE_NAME_LABELS[value]())
+		})),
+		...fields.map((field) => ({ name: `${prefix}.field.${field.key}`, label: name(field.name) }))
+	];
+	return [
+		...of('series.previous', own, (value) => m.template_value_previous({ value })),
+		...types.flatMap((type) => [
+			...of(`related.${type.key}`, usableFields(fields, type.id), (value) =>
+				m.template_value_related({ type: type.name, value })
+			),
+			{
+				name: `related_list.${type.key}`,
+				label: m.template_value_related_list({ type: type.name })
+			}
+		])
+	];
+}
 
 /** What a webhook's template sees besides a rule's values, as the server names them. */
 export const WEBHOOK_TEMPLATE_NAMES = [
@@ -113,16 +161,20 @@ const GIROCODE_LABELS: Record<(typeof GIROCODE_PARTS)[number], () => string> = {
 };
 
 /** The values a template of `purpose` sees, with their names, for completion and lists; in a
- * rule's step also what the steps before it that ask brought (`steps`). */
+ * rule's step also what the steps before it that ask brought (`steps`), in a template field's
+ * what it sees of other documents (`others`, `otherNames`). */
 export function templateNames(
 	purpose: TemplatePurpose,
-	steps: readonly string[] = []
+	steps: readonly string[] = [],
+	others: readonly { name: string; label: string }[] = []
 ): { name: string; label: string }[] {
-	const names = [
+	const own = [
 		...TEMPLATE_NAMES.map((name) => ({ name, label: TEMPLATE_NAME_LABELS[name]() })),
-		...factNames(),
-		...stepNames(steps)
+		...factNames()
 	];
+	// A template field's template knows no steps; it sees other documents (`otherNames`).
+	if (purpose === 'field') return [...own, ...others];
+	const names = [...own, ...stepNames(steps)];
 	if (purpose === 'rule') return names;
 	return [
 		...names,
@@ -133,7 +185,8 @@ export function templateNames(
 	];
 }
 
-/** The lists among the values: a template joins them (`{{ tags | join: ', ' }}`). */
+/** The lists among a document's values: a template joins them (`{{ tags | join: ', ' }}`);
+ * another document's tags as well (`isList`). */
 export const LIST_NAMES: ReadonlySet<string> = new Set([
 	'tags',
 	'contact_groups',
@@ -153,4 +206,11 @@ export function usableFields(
 			field.document_type_ids === null ||
 			(documentType !== null && field.document_type_ids.includes(documentType))
 	);
+}
+
+/** Whether the value at `path` is a list of words a template joins: a document's tags, those
+ * of another document (`series.previous.tags`, `related.<type>.tags`). Not a field named so
+ * (`….field.tags`), nor `related_list`: a list of documents. */
+export function isList(path: string): boolean {
+	return LIST_NAMES.has(path) || /^(series\.previous|related\.[^.]+)\.tags$/.test(path);
 }

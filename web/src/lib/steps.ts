@@ -6,7 +6,7 @@
 import type { components } from '#lib/api/schema.ts';
 import { m } from '#lib/paraglide/messages.js';
 import type { Node, NodeState } from '#lib/pipeline.ts';
-import { nodeRun, stateOf, type NodeRun } from '#lib/runs.ts';
+import { lastOf, nodeRun, stateOf, type NodeRun } from '#lib/runs.ts';
 import { confirmationOf, settled } from '#lib/step-summary.ts';
 
 type LogEntry = components['schemas']['LogEntry'];
@@ -77,11 +77,11 @@ export function stepsOf(
 		if (run.current) {
 			const state = states.get(node) ?? null;
 			const done = nodeRun(entries, node, run.number, state?.status !== 'done');
-			return { node, state, done, overruled: overruleOf(state, done.entries.at(-1)) };
+			return { node, state, done, overruled: overruleOf(state, lastOf(done.entries)) };
 		}
 		const done = nodeRun(entries, node, run.number, run.again.has(node));
 		const state = pastState(node, done.entries, run.status);
-		return { node, state, done, overruled: overruleOf(state, done.entries.at(-1)) };
+		return { node, state, done, overruled: overruleOf(state, lastOf(done.entries)) };
 	});
 }
 
@@ -96,7 +96,7 @@ export function pastState(
 	status: ProcessingStatus
 ): NodeState | null {
 	const state = stateOf(node, entries);
-	const last = entries.at(-1);
+	const last = lastOf(entries);
 	if (!state || !last || status !== 'completed' || last.outcome !== 'uncertain') return state;
 	const kept: NodeState = { ...state, outcome: 'ok' };
 	return settled(kept, last) ? kept : state;

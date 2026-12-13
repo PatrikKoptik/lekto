@@ -12,3 +12,15 @@ export function previewError(preview: Pick<Preview, 'error' | 'error_reason'>): 
 	if (!preview.error) return null;
 	return preview.error_reason ? reasonsText([preview.error_reason], preview.error) : preview.error;
 }
+
+type FieldType = components['schemas']['FieldType'];
+
+/** What a preview asks of the field its template sets or computes: by its id, or one not saved
+ * yet (no id, a template field's) by its data type. */
+export function targetParams(target: { id: string; data_type: FieldType } | null | undefined): {
+	field_id?: string;
+	data_type?: FieldType;
+} {
+	if (!target) return {};
+	return target.id ? { field_id: target.id } : { data_type: target.data_type };
+}

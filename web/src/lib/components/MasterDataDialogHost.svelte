@@ -11,7 +11,7 @@
 	import { describeError } from '#lib/errors.ts';
 	import { logoFetching } from '#lib/logos.ts';
 	import { type MasterDataRequest, masterDataDialogs } from '#lib/masterdata-dialog.svelte.ts';
-	import type { FieldDefinition, MasterData, Tag } from '#lib/masterdata.svelte.ts';
+	import type { DocumentType, FieldDefinition, Tag } from '#lib/masterdata.svelte.ts';
 	import {
 		isTagKind,
 		type Item,
@@ -41,7 +41,7 @@
 	// it (`logoChanged`).
 	let version = $state<number | undefined>(undefined);
 	let field = $state<FieldDefinition | null>(null);
-	let types = $state<MasterData[]>([]);
+	let types = $state<DocumentType[]>([]);
 	let ruleId = $state<string | null>(null);
 	let fields = $state<FieldDefinition[] | null>(null);
 	let tags = $state<Tag[]>([]);

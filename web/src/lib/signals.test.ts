@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { components } from '#lib/api/schema.ts';
 import { signIn } from '#lib/testing/session.ts';
+import { formatDate } from '#lib/i18n.ts';
 import { m } from '#lib/paraglide/messages.js';
 import { session } from '#lib/session.svelte.ts';
 import { named, neighbourList, signalSummary } from '#lib/signals.ts';
@@ -25,6 +26,36 @@ const texts = (rows: ReturnType<typeof signalSummary>) =>
 	rows.map((row) => [row.label, row.items.map((item) => item.text)]);
 
 describe('signalSummary', () => {
+	it('shows what Lekto computed for template fields, and why', () => {
+		const computed = {
+			node: 'fields',
+			model_version: 'fields:template',
+			input: { cause: 'change', changed: ['document_date'] },
+			output: {
+				values: { 'field:due': '2026-11-25', 'field:open': null },
+				empty: {
+					'field:open': {
+						code: 'template_field_missing',
+						params: { field: 'Offen', value: 'related.rechnung' },
+						subject: null,
+						field: null,
+						rule: null
+					}
+				}
+			}
+		} as unknown as LogEntry;
+		const fields = [
+			{ id: 'due', name: 'Zahlbar bis', data_type: 'date' },
+			{ id: 'open', name: 'Offen', data_type: 'amount' }
+		] as unknown as typeof lookup.fields;
+		const rows = texts(signalSummary(computed, { ...lookup, fields }));
+		expect(rows).toEqual([
+			[m.computed_cause_label(), [m.computed_cause_change({ what: m.field_date() })]],
+			['Zahlbar bis', [formatDate('2026-11-25')]],
+			['Offen', [m.computed_missing({ value: 'related.rechnung' })]]
+		]);
+	});
+
 	it('tells why a signal abstained', () => {
 		const rows = signalSummary(entry('signal_classifier', { abstained: 'no model' }), lookup);
 		expect(texts(rows)).toEqual([[m.signal_abstained(), ['no model']]]);

@@ -37,7 +37,7 @@
 	import * as Field from '#lib/components/ui/field/index.ts';
 	import type { BulkAction } from '#lib/bulk.svelte.ts';
 	import { emptyValue, fieldTypeLabel, toApi, type InputValue } from '#lib/fields.ts';
-	import { formatNumber } from '#lib/i18n.ts';
+	import { formatList, formatNumber, quoted } from '#lib/i18n.ts';
 	import type { FieldDefinition } from '#lib/masterdata.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
@@ -46,7 +46,8 @@
 	// value. Where the page knows the types of the chosen documents (`types`, of every hit from the
 	// facets; null: words search),
 	// each field says for how many it fits, those for all first, and a warning names how many
-	// are skipped; the button says for how many it sets.
+	// are skipped; the button says for how many it sets. A template field is not offered: Lekto
+	// computes it (a line names those left out).
 	let {
 		open = $bindable(false),
 		fields,
@@ -77,10 +78,19 @@
 			.filter((entry) => entry.type !== null && only.includes(entry.type))
 			.reduce((sum, entry) => sum + entry.count, 0);
 	}
-	const options = $derived(
+	const fits = $derived(
 		fields
 			.map((definition) => ({ definition, fit: fitting(definition) }))
 			.filter(({ fit }) => fit !== 0)
+	);
+	const computed = $derived(
+		fits
+			.filter(({ definition }) => definition.assignment === 'template')
+			.map(({ definition }) => quoted(definition.name))
+	);
+	const options = $derived(
+		fits
+			.filter(({ definition }) => definition.assignment !== 'template')
 			.sort((a, b) => (b.fit ?? 0) - (a.fit ?? 0))
 			.map(({ definition, fit }) => ({
 				value: definition.id,
@@ -143,6 +153,9 @@
 				</span>
 			{/snippet}
 		</SearchSelect>
+		{#if computed.length > 0}
+			<Field.Description>{m.computed_left_out({ names: formatList(computed) })}</Field.Description>
+		{/if}
 	</Field.Field>
 	{#if field}
 		{#if skipped > 0}

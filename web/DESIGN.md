@@ -314,8 +314,8 @@ divider.
   `HintLabel`; a field may have both. `design-system.test.ts` enforces it.
 - **A switch row** (`SwitchRow`): the label with its `InfoHint`, under it one short line that says
   what the switch does (a message of at most 60 characters, as the line under a field), the `Switch`
-  at the end of the row. Every switch of a setting in a dialog or form is one: "Nur von Hand" in the
-  field dialog and the tag dialog, "Am Dokument zeigen" and "Abgeschlossen" in the tag dialog, "Alle
+  at the end of the row. Every switch of a setting in a dialog or form is one: "Nur von Hand",
+  "Am Dokument zeigen" and "Abgeschlossen" in the tag dialog, "Alle
   Ereignisse" and "Anfragen signieren" of a webhook. `design-system.test.ts` allows a described
   switch only in it, and keeps its line short.
 - **Errors:** `Field.Error` under the field, tied to it with `aria-describedby`.
@@ -868,7 +868,9 @@ list pages the same way (see [Lists](#lists)).
   the template editor (`TemplateEditor`) opens from the right too, beside the
   form whose field it writes, up to 672 px wide and the whole screen on a phone. Its footer is
   a dialog's ("Abbrechen" `ghost` before "Übernehmen"), its lists are cards, and it keeps the
-  safe areas free.
+  safe areas free. A template field's adds two cards after the fields: "Serie" (the document
+  before in the series) and "Bezüge" (per type documents refer to, or that the reference has,
+  the related document and the list of them), each with its `SectionTitle` `tip`.
 - A dialog title names its object: "„Stromrechnung Oktober“ löschen", never a bare "Löschen".
 
 ### Beam
@@ -1367,6 +1369,17 @@ each document once.
 - **Nothing is decided in the list:** no candidates to pick, no confirming many at once; the
   row opens the document. "Als gesehen markieren" stays.
 
+### Computed fields
+
+A field Lekto computes from a template is marked "berechnet" wherever it is named beside fields
+that are set (`ComputedBadge`: `Badge` `note` with `Braces`): its label in the document's form, its
+row in the template editor. In the form its value stands locked (`ComputedField`: the look of a
+disabled input with `Lock` at its end, no description); a click opens a popover (on a phone a
+`PhoneSheet`, both `PickerShell`) with its template, the values it read, when and why Lekto last
+computed it (from the document's log, for those who may read it) and, for an admin, "Feld
+ändern". A choice of fields to set (a rule's "Feld setzen", "Feld setzen" for many) leaves them
+out and names them in one line ("Ohne „Netto“: Lekto rechnet sie aus ihrem Template.").
+
 ### What the signals propose
 
 An open field of a document (its card in "Angaben") lists what the signals proposed
@@ -1727,7 +1740,7 @@ keep showing whole; the open identifiers page on their own.
   description, else its choices).
 - What else it holds, in one form: "2 Kennungen · 1 Thema"; "3 Felder, 1 Pflicht · Titelmuster ·
   Bezugsziel" (the title pattern in full as its tooltip); "Position 5 · von Hand" (a position
-  other than 0).
+  other than 0; "aus Template" for a field Lekto computes).
 - On a desktop (`lg`) the groups (two chips, then "+n") and what else it holds stand in columns
   of their own, the usage in a column of one width. A field has its types where the others have
   their groups: a `Chip` `sm` each with the type's icon, `neutral` where the field is required,
@@ -1745,6 +1758,18 @@ Fields stand in one order everywhere: by their position, the same by name, as
 tab, each group of the document view and every choice of fields keep the API's order and never
 sort by name again; the filter of the data types (`?data_type=`) only narrows them.
 
+**Where a field's value comes from** is the choice "Wert" of its editor, three `ChoiceCard`s
+side by side (stacked on a phone), each an icon, a name and one line: "Gelesen" (`ScanText`, the
+model reads it; only then the description for the model), "Von Hand" (`Pencil`) and "Aus
+Template" (`Braces`). "Aus Template" shows the template (`TemplateInput` with `example`: under it
+what the template gives with the newest document of the field's types) and, for a saved field
+whose template is unchanged, "Alle neu berechnen" (`outline`, `RefreshCw`) with the documents of
+its types beside it: a `ConfirmDialog` (not `destructive`), then a toast with "Jobs ansehen".
+Saving a field with values switched to a template, or with a new one, first asks with the
+figures of `POST /fields/{id}/switch-preview` in the `ConfirmDialog` (`children`: a row per
+figure, the number `font-semibold tabular-nums` at the start). Leaving "Aus Template" says in an
+`Alert` `note` that the values stay. Deleting a template field names how many values go.
+
 **A field's values** stand in a third tab of its editor, "Werte" with the number of verdicts,
 where the field has any in the last 90 days (`FieldValuesTab`, `GET /fields/{id}/values`): what
 people did with the values read, as four numbers (`text-lg`, each with the swatch of its kind)
@@ -1752,7 +1777,11 @@ and the `VerdictBar` of the page "System"; then "Zuletzt gelesen", a row per val
 the user sees: what was read and, corrected or added, "→" what was kept (`text-sm font-semibold
 tabular-nums`, a dash for nothing read), the verdict with its swatch at the end, the model's
 quote below (`font-mono text-xs`, muted, one line), and the document's `BeamTitle` with its
-date.
+date. A template field has the tab from the start, with what Lekto computed instead
+(`ComputedValuesTab`, `GET /fields/{id}/computed`): three numbers (with a value, empty, when last
+computed), then "Zuletzt berechnet", a row per document the user sees: its `BeamTitle` and the
+value (an empty one a `Badge` `yellow` "leer"), below when and why (`computed.ts`: "Dokumentdatum
+geändert", "beim Eingang"; for an empty one what its template misses). No verdicts.
 
 ### No plain data in addresses
 

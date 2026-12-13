@@ -26,6 +26,7 @@
 	import SearchSelect, { type SearchOption } from '#lib/components/SearchSelect.svelte';
 	import GroupChips from '#lib/components/GroupChips.svelte';
 	import FieldValueInput from '#lib/components/FieldValueInput.svelte';
+	import ComputedField from '#lib/components/document/ComputedField.svelte';
 	import ChangeDialog from '#lib/components/ChangeDialog.svelte';
 	import ChangePreview from '#lib/components/document/ChangePreview.svelte';
 	import TagPicker from '#lib/components/TagPicker.svelte';
@@ -249,8 +250,9 @@
 
 	function assign(key: string, value: ReviewValue) {
 		const id = fieldId(key);
-		if (id !== null) values[id] = value as InputValue;
-		else if (key === 'contact') chooseContact(value as string);
+		if (id !== null) {
+			if (fieldOf(key)?.assignment !== 'template') values[id] = value as InputValue;
+		} else if (key === 'contact') chooseContact(value as string);
 		else if (key === 'topic') topic = value as string;
 		else if (key === 'document_type') documentType = value as string;
 		else if (key === 'document_date') date = value as string;
@@ -266,8 +268,11 @@
 		topic = document.topic_id ?? '';
 		documentType = document.document_type_id ?? '';
 		tags = [...document.tag_ids];
+		// A template field is Lekto's: the form shows it as stored and holds no value of it.
 		values = Object.fromEntries(
-			lookup.fields.map((field) => [field.id, toInput(field.data_type, document.fields[field.id])])
+			lookup.fields
+				.filter((field) => field.assignment !== 'template')
+				.map((field) => [field.id, toInput(field.data_type, document.fields[field.id])])
 		);
 		spaceChoice = '';
 		otherSpace = '';
@@ -434,6 +439,7 @@
 		}
 		const changed: Record<string, ApiValue | null> = {};
 		for (const field of shown) {
+			if (field.assignment === 'template') continue;
 			const value = toApi(field.data_type, values[field.id]);
 			if (!sameValue(value, document.fields[field.id])) changed[field.id] = value;
 		}
@@ -459,7 +465,9 @@
 				const field = lookup.fields.find((entry) => entry.id === id);
 				// Extracted again for the new type: not sent. A field set by hand is never
 				// extracted: what the owner entered is sent.
-				if (typeChanged && field?.assignment !== 'manual') delete fields[id];
+				// A template field is Lekto's: never sent.
+				if (field?.assignment === 'template') delete fields[id];
+				else if (typeChanged && field?.assignment !== 'manual') delete fields[id];
 				else if (field) fields[id] = toApi(field.data_type, values[id]);
 			} else if (check.field === 'contact') changes.contact_id = contact || null;
 			else if (check.field === 'topic') changes.topic_id = topic || null;
@@ -636,6 +644,7 @@
 	/** The field's value as the form holds it now, in the form of the API. */
 	function current(key: string): ApiValue | string[] | null {
 		const field = fieldOf(key);
+		if (field?.assignment === 'template') return stored(key);
 		if (field) return toApi(field.data_type, values[field.id]);
 		if (key === 'contact') return contact || null;
 		if (key === 'topic') return topic || null;
@@ -998,6 +1007,7 @@
 
 		{#snippet fieldShell(field: FieldDefinition)}
 			{@const key = `field:${field.id}`}
+			{@const computed = field.assignment === 'template'}
 			<FieldShell
 				{key}
 				label={field.name}
@@ -1009,19 +1019,31 @@
 				active={focused === key || pinned === key}
 				required={required(field)}
 				byHand={field.assignment === 'manual'}
-				hint={field.description}
+				{computed}
+				hint={computed ? null : field.description}
 				{field}
 				onfocus={focus}
 				onjump={jump}
 			>
-				<FieldValueInput
-					{field}
-					bind:value={values[field.id]}
-					id="field-{field.id}"
-					disabled={!editable}
-					error={fieldErrors[`field:${field.id}`]}
-					onunreadable={(cannotRead) => (unreadable[field.id] = cannotRead)}
-				/>
+				{#if computed}
+					<!-- Lekto computes it: locked, a click shows from what. -->
+					<ComputedField
+						{field}
+						documentId={document.id}
+						value={document.fields[field.id]}
+						id="field-{field.id}"
+						{lookup}
+					/>
+				{:else}
+					<FieldValueInput
+						{field}
+						bind:value={values[field.id]}
+						id="field-{field.id}"
+						disabled={!editable}
+						error={fieldErrors[`field:${field.id}`]}
+						onunreadable={(cannotRead) => (unreadable[field.id] = cannotRead)}
+					/>
+				{/if}
 			</FieldShell>
 		{/snippet}
 

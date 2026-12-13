@@ -203,8 +203,9 @@ over the API stays a fixed value.
 
 ## Template fields
 
-A field whose value Lekto computes from its template (`assignment` `template` over the API)
-gets what the template writes, read as in [Setting a field](#setting-a-field).
+A field whose value Lekto computes from its template (**From a template** in its editor,
+`assignment` `template` over the API) gets what the template writes, read as in
+[Setting a field](#setting-a-field).
 Nothing else sets it: not a person, a rule, many documents at once, the API, MCP or the
 migration. Its template sees the values above, without `steps`, and of other documents:
 
@@ -244,11 +245,12 @@ required template field computed empty while a document is processed keeps it in
 the missing value named; once it is through, it never waits for a template field again.
 
 Switching a field to a template is refused while a rule sets it. Then a job computes it on every
-document it applies to and replaces their values, by empty too;
-`POST /api/v1/fields/{id}/switch-preview` says before how many would change, become empty, or
-had their value from a person. Switched back, the values stay as they are. An admin computes a
-field anew with `POST /api/v1/fields/{id}/recompute`. Deleting a template field deletes its
-values; a field a template field reads cannot be deleted.
+document it applies to and replaces their values, by empty too; saving says before how many
+would change, become empty, or had their value from a person. Switched back, the values stay as
+they are. An admin computes a field anew with **Recompute all**. Deleting a template field
+deletes its values; a field a template field reads cannot be deleted. The step **Fields** of a
+document's processing log lists each computation, and the field's tab **Values** the latest
+values ([Fields](../use/master-data.md#fields)).
 
 ## Examples
 

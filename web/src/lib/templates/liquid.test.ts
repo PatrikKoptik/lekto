@@ -87,6 +87,18 @@ describe('what fits at the cursor', () => {
 			value: true,
 			path: 'facts.girocode.'
 		});
+		expect(at('{{ series.previous.')).toEqual({
+			kind: 'path',
+			from: 19,
+			value: true,
+			path: 'series.previous.'
+		});
+		expect(at('{{ related.vertrag.fi')).toEqual({
+			kind: 'path',
+			from: 19,
+			value: true,
+			path: 'related.vertrag.'
+		});
 	});
 
 	it('offers nothing outside an expression or after a value', () => {
@@ -137,5 +149,13 @@ describe('the filters an editor offers', () => {
 		expect(filterChipsFor('webhook')[0]).toEqual({ name: 'json', insert: 'json' });
 		expect(filterChipsFor('rule').map((filter) => filter.name)).not.toContain('json');
 		expect(filterChipsFor('rule').every(Boolean)).toBe(true);
+	});
+
+	it("offers a template field's computing filters first, shift and end_of among them", () => {
+		const chips = filterChipsFor('field').map((filter) => filter.name);
+		expect(chips.slice(0, 2)).toEqual(['shift', 'end_of']);
+		expect(chips).toContain('divided_by');
+		expect(filterChipsFor('field').every(Boolean)).toBe(true);
+		expect(filtersFor('field').map((filter) => filter.name)).not.toContain('json');
 	});
 });

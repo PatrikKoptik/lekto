@@ -97,6 +97,7 @@
 	import TipGroup from '#lib/components/TipGroup.svelte';
 	import TipOption from '#lib/components/TipOption.svelte';
 	import LaneBadge from '#lib/components/LaneBadge.svelte';
+	import ComputedBadge from '#lib/components/ComputedBadge.svelte';
 	import Loading from '#lib/components/Loading.svelte';
 	import Figure from '#lib/components/overview/Figure.svelte';
 	import Tile from '#lib/components/overview/Tile.svelte';
@@ -485,6 +486,8 @@
 			<LaneBadge lane="yellow" />
 			<LaneBadge lane="red" />
 			<LaneBadge lane={null} />
+			<!-- A field Lekto computes from a template. -->
+			<ComputedBadge />
 		</div>
 		<!-- A state in its tone: with its icon, or a plain fact without one. -->
 		<div class="flex flex-wrap items-center gap-2">

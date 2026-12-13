@@ -410,6 +410,50 @@ describe('DocumentProcessing', () => {
 		await waitFor(() => expect(first().textContent).toContain(m.lane_yellow()));
 	});
 
+	it('asks no model for template fields Lekto computed beside a step', async () => {
+		const read = logEntry('fields', 1, { model_version: 'qwen3:8b' });
+		const computed = logEntry('fields', 1, {
+			model_version: 'fields:template',
+			started_at: '2026-10-13T09:15:00Z',
+			input: { cause: 'intake', changed: [], source: null },
+			output: { values: {}, empty: {} }
+		});
+		serve([proposed, judged, read, computed], { signal_llm: [exchange] });
+		const fields: GraphNode = { node: 'fields', requires: ['judge'], waits_for: [] };
+		const { container } = show({ graph: [...graph, fields] });
+		await userEvent.click(card(container, 'fields'));
+		const panel = await details(container);
+		// The fields the model read have their prompt; what Lekto computed beside them has none.
+		await waitFor(() =>
+			expect(within(panel).getAllByRole('button', { name: m.prompt_open() })).toHaveLength(1)
+		);
+	});
+
+	it('tells the rules settled a step at its own entry, not at the fields computed beside it', async () => {
+		const read = logEntry('fields', 1, { model_version: 'qwen3:8b', outcome: 'uncertain' });
+		const computed = logEntry('fields', 1, {
+			model_version: 'fields:template',
+			started_at: '2026-10-13T09:15:00Z',
+			input: { cause: 'intake', changed: [], source: null },
+			output: { values: {}, empty: {} }
+		});
+		serve([proposed, { ...judged, outcome: 'ok', reason: null }, read, computed]);
+		const fields: GraphNode = { node: 'fields', requires: ['judge'], waits_for: [] };
+		const filed = documentAt(1, 'completed', [
+			...(['receive', 'ocr', 'pages', 'signal_llm', 'signal_neighbours', 'judge'] as const).map(
+				(node) => state(node, 'ok')
+			),
+			state('fields', 'ok'),
+			state('file', 'ok')
+		]);
+		const { container } = show({ document: filed, graph: [...graph, fields] });
+		await userEvent.click(card(container, 'fields'));
+		const panel = await details(container);
+		const said = await within(panel).findByText(m.processing_overruled_settled());
+		expect(said.closest('[data-run]')?.textContent).toContain('qwen3:8b');
+		expect(within(panel).getAllByText(m.processing_overruled_settled())).toHaveLength(1);
+	});
+
 	it('tells a step a person confirmed as it was', async () => {
 		const confirmed = {
 			...judged,

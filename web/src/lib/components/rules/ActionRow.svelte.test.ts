@@ -10,6 +10,8 @@ import { m } from '#lib/paraglide/messages.js';
 import { newAction, newModel, type ActionNode, type SetFieldNode } from '#lib/rules/model.ts';
 import { session } from '#lib/session.svelte.ts';
 import ActionRow from './ActionRow.svelte';
+import { quoted } from '#lib/i18n.ts';
+import { optionsOf } from '#lib/testing/select.ts';
 import { fieldOf, lookupOf } from '#lib/testing/master-data.ts';
 
 const lookup = lookupOf({
@@ -172,6 +174,16 @@ describe('the switch between a fixed value and a template', () => {
 			screen.getByRole('button', { name: m.rule_value_fixed() }).getAttribute('aria-pressed')
 		).toBe('true');
 		expect(action.templated).toBe(false);
+	});
+
+	it('offers no field Lekto computes from a template, and names those left out', async () => {
+		const computed = fieldOf({ id: 't', name: 'Zahlbar bis', assignment: 'template' });
+		row({ ...newAction('set_field') } as ActionNode, {
+			lookup: { ...lookup, fields: [...lookup.fields, computed] }
+		});
+		const offered = await optionsOf(screen.getByLabelText(m.rule_condition_field()));
+		expect(offered.map((option) => option.value)).not.toContain('t');
+		expect(screen.getByText(m.computed_left_out({ names: quoted('Zahlbar bis') }))).toBeTruthy();
 	});
 
 	it('starts a new action with a fixed value', () => {
