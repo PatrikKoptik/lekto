@@ -58,5 +58,10 @@ describe('what a template field sees of other documents', () => {
 		expect(isList('related.vertrag.tags')).toBe(true);
 		expect(isList('related_list.vertrag')).toBe(false);
 		expect(isList('series.previous.title')).toBe(false);
+		// A field whose key is "tags" holds one value.
+		expect(isList('field.tags')).toBe(false);
+		expect(isList('series.previous.field.tags')).toBe(false);
+		expect(isList('related.vertrag.field.tags')).toBe(false);
+		expect(isList('facts.tags')).toBe(false);
 	});
 });

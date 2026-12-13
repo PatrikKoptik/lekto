@@ -208,7 +208,8 @@ export function usableFields(
 }
 
 /** Whether the value at `path` is a list of words a template joins: a document's tags, those
- * of another document (`series.previous.tags`). Not `related_list`: a list of documents. */
+ * of another document (`series.previous.tags`, `related.<type>.tags`). Not a field named so
+ * (`….field.tags`), nor `related_list`: a list of documents. */
 export function isList(path: string): boolean {
-	return LIST_NAMES.has(path) || (path.endsWith('.tags') && !path.startsWith('facts.'));
+	return LIST_NAMES.has(path) || /^(series\.previous|related\.[^.]+)\.tags$/.test(path);
 }
