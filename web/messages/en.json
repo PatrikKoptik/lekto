@@ -1362,6 +1362,7 @@
 	"computed_info_title": "“{name}” is computed",
 	"computed_info_inputs": "Inputs",
 	"computed_info_hint": "Nobody sets this value by hand. Change an input, and Lekto computes it anew.",
+	"computed_left_out": "Without {names}: Lekto computes them from their template.",
 	"review_by_hand": "You enter this value by hand: Lekto does not read the field from the document.",
 	"field_def_key_hint": "How templates of rules and title patterns write the field.",
 	"field_def_scope": "Applies to",

@@ -1362,6 +1362,7 @@
 	"computed_info_title": "„{name}“ ist berechnet",
 	"computed_info_inputs": "Eingaben",
 	"computed_info_hint": "Niemand setzt diesen Wert von Hand. Ändere eine Eingabe, dann rechnet Lekto ihn neu.",
+	"computed_left_out": "Ohne {names}: Lekto rechnet sie aus ihrem Template.",
 	"review_by_hand": "Diesen Wert trägst Du von Hand ein: Lekto liest das Feld nicht vom Dokument.",
 	"field_def_key_hint": "So steht das Feld in Templates von Regeln und Titelmustern.",
 	"field_def_scope": "Gilt für",

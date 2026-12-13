@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import { userEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { FieldDefinition } from '#lib/masterdata.svelte.ts';
+import { quoted } from '#lib/i18n.ts';
 import { m } from '#lib/paraglide/messages.js';
 import { choose, optionsOf } from '#lib/testing/select.ts';
 import BulkFieldDialog, { countTypes, hitTypes, type TypeCount } from './BulkFieldDialog.svelte';
@@ -62,6 +63,23 @@ describe('setting a field on many documents', () => {
 		await waitFor(() =>
 			expect(start).toHaveBeenCalledWith({ kind: 'set_field', field_id: 'paid', value: null })
 		);
+	});
+
+	it('offers no field Lekto computes from a template, and names those left out', async () => {
+		const computed = {
+			...field('due', 'Zahlbar bis', 'date'),
+			assignment: 'template'
+		} as FieldDefinition;
+		render(BulkFieldDialog, {
+			open: true,
+			fields: [...FIELDS, computed],
+			types: null,
+			documents: '3 Dokumente',
+			start: vi.fn(async () => {})
+		});
+		const offered = await optionsOf(screen.getByLabelText(m.bulk_field()));
+		expect(offered.map((option) => option.value)).not.toContain('due');
+		expect(screen.getByText(m.computed_left_out({ names: quoted('Zahlbar bis') }))).toBeTruthy();
 	});
 
 	it('keeps the API order among fields that fit alike', async () => {
