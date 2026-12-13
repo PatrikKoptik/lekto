@@ -81,11 +81,18 @@
 	let editing = $state(false);
 
 	const fields = $derived(given ?? loaded);
-	const usable = $derived(
+	// The fields of the document's type; a template field does not read itself, only its value
+	// in the document before in the series.
+	const typed = $derived(
 		fields.filter(
 			(field) => usableFields([field], documentType).length > 0 || extraFields.includes(field.id)
 		)
 	);
+	const usable = $derived(
+		purpose === 'field' && target?.id ? typed.filter((field) => field.id !== target.id) : typed
+	);
+	// What a template field sees of other documents: a related one has the fields of its type.
+	const others = $derived(purpose === 'field' ? otherNames(types, fields, typed) : []);
 
 	// The fields, unless given; an answer after the field is gone changes nothing.
 	$effect(() => {
@@ -189,7 +196,7 @@
 			{maxlength}
 			{purpose}
 			{steps}
-			others={purpose === 'field' ? otherNames(types, usable) : []}
+			{others}
 			class="min-w-0 flex-1"
 		/>
 		<IconButton class="shrink-0" label={m.template_editor_open()} onclick={() => (editing = true)}>
@@ -227,6 +234,7 @@
 	{steps}
 	{target}
 	{types}
+	{others}
 	{documentTypes}
 	onapply={(next) => (value = next)}
 />

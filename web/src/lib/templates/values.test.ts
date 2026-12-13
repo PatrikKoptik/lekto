@@ -43,6 +43,13 @@ describe('what a template field sees of other documents', () => {
 		expect(otherNames([], fields).some((entry) => entry.name.startsWith('related'))).toBe(false);
 	});
 
+	it("names the fields of the field's types for the one before, those of each type for the related", () => {
+		const names = otherNames(types, fields, [fields[0]]).map((entry) => entry.name);
+		expect(names).toContain('series.previous.field.brutto');
+		expect(names).not.toContain('series.previous.field.laufzeit');
+		expect(names).toContain('related.vertrag.field.laufzeit');
+	});
+
 	it('knows no steps, and sees the other documents beside its own values', () => {
 		const others = otherNames(types, fields);
 		const names = templateNames('field', ['flow'], others).map((entry) => entry.name);

@@ -374,4 +374,36 @@ describe("a template field's template", () => {
 		).toContain('{{ related_list.vertrag }}');
 		expect(within(sheet).getByRole('button', { name: 'end_of' })).toBeTruthy();
 	});
+
+	it('reads its own value only in the document before in the series', async () => {
+		const user = userEvent.setup();
+		const counter = {
+			...field('f9', 'Zähler', 'zaehler', [PAYSLIP]),
+			assignment: 'template'
+		} as unknown as FieldDefinition;
+		const term = field('f7', 'Laufzeit', 'laufzeit', ['contract']) as unknown as FieldDefinition;
+		render(TemplateInput, {
+			props: {
+				id: 'v',
+				maxlength: 4000,
+				label: 'Template',
+				value: '{{ series.previous.field.zaehler }}',
+				purpose: 'field',
+				target: counter,
+				types,
+				documentType: PAYSLIP,
+				documentTypes: [PAYSLIP],
+				fields: [counter, brutto, term]
+			}
+		});
+		await user.click(await screen.findByRole('button', { name: m.template_editor_open() }));
+		const sheet = await screen.findByRole('dialog');
+		expect(await within(sheet).findByText('series.previous.field.zaehler')).toBeTruthy();
+		const insert = (name: string) =>
+			within(sheet).queryByRole('button', { name: m.template_insert({ name }) });
+		expect(insert('Zähler')).toBeNull();
+		expect(insert('LA_Brutto')).toBeTruthy();
+		// The one before has the fields of its types; a contract's are those of a related one.
+		expect(within(sheet).queryByText('series.previous.field.laufzeit')).toBeNull();
+	});
 });

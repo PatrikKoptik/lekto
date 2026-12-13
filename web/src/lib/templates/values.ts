@@ -58,12 +58,13 @@ export interface TypeKey {
 const OTHER_NAMES = ['title', 'contact', 'document_type', 'document_date', 'tags'] as const;
 
 /** What a template field's template sees of other documents: the one before in the series
- * (`series.previous.…`), with `fields`; of each of `types` the newest related document
- * (`related.<key>.…`, with the fields of its type) and all of them (`related_list.<key>`, a
- * list). */
+ * (`series.previous.…`), with `own`, the fields of the field's types (all `fields` without
+ * them); of each of `types` the newest related document (`related.<key>.…`, with the fields of
+ * its type among `fields`) and all of them (`related_list.<key>`, a list). */
 export function otherNames(
 	types: readonly TypeKey[],
-	fields: readonly FieldDefinition[]
+	fields: readonly FieldDefinition[],
+	own: readonly FieldDefinition[] = fields
 ): { name: string; label: string }[] {
 	const of = (
 		prefix: string,
@@ -77,7 +78,7 @@ export function otherNames(
 		...fields.map((field) => ({ name: `${prefix}.field.${field.key}`, label: name(field.name) }))
 	];
 	return [
-		...of('series.previous', fields, (value) => m.template_value_previous({ value })),
+		...of('series.previous', own, (value) => m.template_value_previous({ value })),
 		...types.flatMap((type) => [
 			...of(`related.${type.key}`, usableFields(fields, type.id), (value) =>
 				m.template_value_related({ type: type.name, value })

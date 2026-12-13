@@ -27,7 +27,6 @@
 	import {
 		factNames,
 		isList,
-		otherNames,
 		TEMPLATE_NAMES,
 		TEMPLATE_NAME_LABELS,
 		WEBHOOK_TEMPLATE_NAMES,
@@ -59,6 +58,7 @@
 		steps = [],
 		target = null,
 		types = [],
+		others = [],
 		documentTypes = null,
 		onapply
 	}: {
@@ -78,6 +78,9 @@
 		target?: FieldDefinition | null;
 		/** A template field's: the document types, for `related.<key>`. */
 		types?: readonly TypeKey[];
+		/** A template field's: what it sees of other documents, with every field they may have
+		 * (`otherNames`). */
+		others?: readonly { name: string; label: string }[];
 		/** A template field's: the types whose documents the reference is chosen from first. */
 		documentTypes?: readonly string[] | null;
 		onapply: (value: string) => void;
@@ -148,7 +151,6 @@
 	// What a template field's template sees of other documents: the one before in the series
 	// with the fields, and the related ones of the types the reference document has or documents
 	// refer to.
-	const others = $derived(purpose === 'field' ? otherNames(types, fields) : []);
 	const series = $derived([
 		{ name: 'series.previous.title', label: m.template_value_previous_document() },
 		...others.filter(
