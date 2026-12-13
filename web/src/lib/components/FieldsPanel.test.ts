@@ -544,6 +544,16 @@ describe('a field computed from a template', () => {
 		success.mockRestore();
 	});
 
+	it('takes a stored template with spaces around it as unchanged', async () => {
+		serveTemplates([...FIELDS, { ...due, template: `${TEMPLATE}\n` }]);
+		const dialog = await edit('Zahlbar bis');
+		// Nothing to ask before saving: "Alle neu berechnen" stays.
+		expect(await within(dialog).findByRole('button', { name: m.field_recompute() })).toBeTruthy();
+		await userEvent.click(within(dialog).getByRole('button', { name: m.save() }));
+		await vi.waitFor(() => expect(sent('PATCH', '/api/v1/fields/f4')).toBeTruthy());
+		expect(sent('POST', '/api/v1/fields/f4/switch-preview')).toBeUndefined();
+	});
+
 	it('keeps the values of a template field that becomes one read, and says so', async () => {
 		serveTemplates();
 		const dialog = await edit('Zahlbar bis');

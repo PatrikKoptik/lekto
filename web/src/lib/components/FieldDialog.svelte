@@ -172,7 +172,7 @@
 	const switching = $derived(
 		initial !== null &&
 			assignment === 'template' &&
-			(!wasTemplate || template.trim() !== (initial.template ?? ''))
+			(!wasTemplate || template.trim() !== (initial.template ?? '').trim())
 	);
 	// What the template computes and previews with: the field as it is typed (one not saved yet
 	// has no id).
