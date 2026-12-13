@@ -11,6 +11,7 @@ from decimal import Decimal
 import pytest
 
 from lekto.adapters.outbound.memory.event_bus import MemoryEventBus
+from lekto.core.domain.classification import field_key
 from lekto.core.domain.documents import Document, DocumentChanges
 from lekto.core.domain.errors import (
     ConflictError,
@@ -21,7 +22,7 @@ from lekto.core.domain.events import DocumentUpdated
 from lekto.core.domain.fields import FieldDefinition, FieldType, FieldValue
 from lekto.core.domain.ids import ContactId, DocumentTypeId, FieldId, SpaceId
 from lekto.core.domain.master_data import Assignment
-from lekto.core.domain.pipeline import Lane, Node
+from lekto.core.domain.pipeline import TEMPLATE_FIELDS, Lane, Node, NodeRun
 from lekto.core.domain.reasons import ReasonCode
 from lekto.core.domain.rights import Actor
 from lekto.core.domain.rules import (
@@ -33,6 +34,7 @@ from lekto.core.domain.rules import (
     Trigger,
 )
 from lekto.core.domain.spaces import SpaceRole
+from lekto.core.domain.template_fields import Cause
 from lekto.core.domain.users import Role, User
 from lekto.core.services._access import field_definitions
 from lekto.core.services.relations import RelationService
@@ -438,3 +440,84 @@ async def test_a_template_field_goes_with_its_values(setup: Setup) -> None:
     with pytest.raises(ValidationError) as cycle:
         await setup.field("Kreis", "{{ field.kreis | plus: 1 }}")
     assert cycle.value.reason.code is ReasonCode.TEMPLATE_FIELDS_CYCLE
+
+
+# --- the log ------------------------------------------------------------------------------------
+
+
+async def computed(setup: Setup, document: Document) -> list[NodeRun]:
+    """The document's log entries of computed template fields."""
+    return [
+        entry
+        for entry in await setup.rules.log(document)
+        if entry.result.model_version == TEMPLATE_FIELDS
+    ]
+
+
+async def test_intake_logs_every_template_field_it_computed(setup: Setup) -> None:
+    invoice = await setup.rules.document_type(INVOICE)
+    await setup.field("Brutto")
+    named = await setup.field("Art", "{{ document_type }}", data_type=FieldType.TEXT)
+    double = await setup.field("Doppelt", "{{ field.brutto | times: 2 }}")
+    document = await setup.rules.arrive(setup.owner, classify=Classifies(document_type=invoice.id))
+    (entry,) = await computed(setup, document)
+    assert entry.node is Node.FIELDS
+    assert entry.result.input == {"cause": "intake"}
+    # Empty ones too, with why.
+    assert entry.result.output == {
+        "values": {field_key(named.id): "Rechnung", field_key(double.id): None},
+        "empty": {
+            field_key(double.id): {
+                "code": "template_field_missing",
+                "params": {"field": "Doppelt", "value": "field.brutto"},
+            }
+        },
+    }
+
+
+async def test_a_change_and_what_follows_it_are_logged_with_why(setup: Setup) -> None:
+    found = await related(setup)
+    key = field_key(found.open.id)
+    await setup.change(found.invoice, betrag=Decimal(80))
+    await setup.settle()
+    *_, last = await computed(setup, found.reminder)
+    assert last.result.input == {"cause": "follow", "source": str(found.invoice.id)}
+    assert last.result.output == {"values": {key: "80"}}
+    # A person's change of an input: what they changed; nothing logged where nothing changed.
+    gross = await setup.field("Brutto")
+    double = await setup.field("Doppelt", "{{ field.brutto | times: 2 }}")
+    document = await setup.document()
+    await setup.settle()
+    assert await computed(setup, document) == []
+    await setup.change(document, brutto=Decimal(10))
+    (entry,) = await computed(setup, document)
+    assert entry.result.input == {"cause": "change", "changed": [field_key(gross.id)]}
+    assert entry.result.output == {"values": {field_key(double.id): "20.0"}}
+
+
+async def test_the_latest_computed_values_of_a_field_on_readable_documents(setup: Setup) -> None:
+    found = await related(setup)
+    owner = Actor(setup.owner.id)
+    # Computed first as the new field's documents.
+    values = await setup.world.template_fields.computed_values(owner, found.open.id)
+    assert [(item.document.id, item.value, item.cause) for item in values] == [
+        (found.reminder.id, "100", Cause.TEMPLATE)
+    ]
+    await setup.change(found.invoice, betrag=Decimal(80))
+    await setup.settle()
+    # Each document once, its latest.
+    (latest,) = await setup.world.template_fields.computed_values(owner, found.open.id)
+    assert (latest.value, latest.cause) == ("80", Cause.FOLLOW)
+    assert latest.source is not None and latest.source.id == found.invoice.id
+    stranger = Actor((await setup.world.user()).id)
+    assert await setup.world.template_fields.computed_values(stranger, found.open.id) == ()
+    # Computed anew by an admin.
+    assert await setup.world.template_fields.recompute(setup.admin, found.open.id) == 1
+    async with setup.world.uow() as uow:
+        stored = await uow.documents.get(found.reminder.id)
+        stored.fields.pop(found.open.id)
+        await uow.documents.update(stored)
+        await uow.commit()
+    await setup.settle()
+    (again,) = await setup.world.template_fields.computed_values(owner, found.open.id)
+    assert (again.cause, again.value, again.source) == (Cause.RECOMPUTE, "80", None)

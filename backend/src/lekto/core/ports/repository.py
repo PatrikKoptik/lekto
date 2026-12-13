@@ -1129,6 +1129,11 @@ class ProcessingLog(Protocol):
         """All entries of the document in the order they were appended."""
         ...
 
+    async def newest(self, model_version: str, *, limit: int) -> list[NodeRun]:
+        """The entries of every document with `model_version`, the newest first, at most
+        `limit`."""
+        ...
+
 
 # `.knowledge/closed/mcp-token-filter.md`
 class DecidedVia(StrEnum):

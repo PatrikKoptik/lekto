@@ -11,11 +11,12 @@ before (`.knowledge/plans/template-fields.md`, decision 10)."""
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from uuid import UUID
 
 from lekto.core.domain.documents import Document, DocumentChanges
 from lekto.core.domain.errors import ValidationError
-from lekto.core.domain.fields import FieldDefinition
+from lekto.core.domain.fields import FieldDefinition, FieldValue
 from lekto.core.domain.ids import (
     ContactId,
     DocumentId,
@@ -27,18 +28,30 @@ from lekto.core.domain.ids import (
 )
 from lekto.core.domain.json_value import JsonObject
 from lekto.core.domain.master_data import Contact, DocumentType
-from lekto.core.domain.pipeline import Lane
+from lekto.core.domain.pipeline import (
+    TEMPLATE_FIELDS,
+    Lane,
+    Node,
+    NodeResult,
+    NodeRun,
+    Outcome,
+)
 from lekto.core.domain.reasons import ReasonCode, because
 from lekto.core.domain.relations import RelationState, age
 from lekto.core.domain.spaces import Space, space_label
 from lekto.core.domain.template_fields import (
+    CAUSE,
+    CHANGED,
     PREVIOUS,
     RELATED,
     RELATED_LIST,
     SERIES,
+    SOURCE,
+    Cause,
     Computed,
     Reads,
     compute,
+    computed_entry,
     cycle,
     reads,
     type_keys,
@@ -55,19 +68,39 @@ from lekto.core.services._templates import document_values
 from lekto.core.services.expected import series_numbers
 
 COMPUTE_JOB = "fields.compute"
-"""Compute the template fields of one document (`document`)."""
+"""Compute the template fields of one document (`document`), for a `Cause` (`cause`; a document
+whose change it follows, `source`)."""
 FOLLOW_JOB = "fields.follow"
 """A document changed (`document`): compute its template fields and queue `COMPUTE_JOB` for the
 documents whose template fields read it."""
 RECOMPUTE_JOB = "fields.recompute"
-"""Queue `COMPUTE_JOB` for every document of a field's types (`field`), or for the documents of
-a space and those related to them (`space`), whose members changed."""
+"""Queue `COMPUTE_JOB` for every document of a field's types (`field`, with the `cause`), or
+for the documents of a space and those related to them (`space`), whose members changed."""
 
 
-async def queue_compute(uow: UnitOfWork, document: DocumentId, now: datetime) -> None:
-    """A `COMPUTE_JOB` for the document, once while one waits."""
-    await uow.jobs.enqueue(
-        COMPUTE_JOB, document_payload(document), run_at=now, coalesce_key=f"{document}:fields"
+async def queue_compute(
+    uow: UnitOfWork,
+    document: DocumentId,
+    now: datetime,
+    cause: Cause,
+    *,
+    source: DocumentId | None = None,
+) -> None:
+    """A `COMPUTE_JOB` for the document, once while one waits (with the cause it was queued
+    for first)."""
+    payload = document_payload(document) | {CAUSE: cause.value}
+    if source is not None:
+        payload[SOURCE] = str(source)
+    await uow.jobs.enqueue(COMPUTE_JOB, payload, run_at=now, coalesce_key=f"{document}:fields")
+
+
+def payload_cause(payload: JsonObject) -> tuple[Cause, DocumentId | None]:
+    """The cause of a `COMPUTE_JOB` and the document it follows; a job queued before causes
+    were kept follows a change."""
+    source = payload.get(SOURCE)
+    return (
+        Cause(str(payload.get(CAUSE, Cause.FOLLOW.value))),
+        None if source is None else DocumentId(UUID(str(source))),
     )
 
 
@@ -79,10 +112,18 @@ async def queue_follow(uow: UnitOfWork, document: DocumentId, now: datetime) -> 
 
 
 async def queue_recompute(
-    uow: UnitOfWork, now: datetime, *, field: FieldId | None = None, space: SpaceId | None = None
+    uow: UnitOfWork,
+    now: datetime,
+    *,
+    field: FieldId | None = None,
+    space: SpaceId | None = None,
+    cause: Cause = Cause.TEMPLATE,
 ) -> None:
-    """A `RECOMPUTE_JOB` for a field's documents or a space's, once while one waits."""
-    payload: JsonObject = {"field": str(field)} if field is not None else {"space": str(space)}
+    """A `RECOMPUTE_JOB` for a field's documents (for `cause`) or a space's, once while one
+    waits."""
+    payload: JsonObject = (
+        {"field": str(field), CAUSE: cause.value} if field is not None else {"space": str(space)}
+    )
     key = f"field:{field}" if field is not None else f"space:{space}"
     await uow.jobs.enqueue(RECOMPUTE_JOB, payload, run_at=now, coalesce_key=f"{key}:recompute")
 
@@ -399,7 +440,53 @@ async def follow_old_series(
         return
     following = await next_in_series(uow, before)
     if following is not None and following != after.id:
-        await queue_compute(uow, following, now)
+        await queue_compute(uow, following, now, Cause.FOLLOW, source=after.id)
+
+
+async def log_computed(
+    uow: UnitOfWork,
+    document: Document,
+    computed: Computed | None,
+    before: Mapping[FieldId, FieldValue],
+    cause: Cause,
+    *,
+    version: str,
+    now: datetime,
+    source: DocumentId | None = None,
+    changed: Iterable[str] = (),
+    every: bool = False,
+) -> None:
+    """A `TEMPLATE_FIELDS` log entry of what computing gave (`computed`) for the template
+    fields whose value differs from `before` (with `every`, for all of them), if any."""
+    if computed is None:
+        return
+    ids = [id for id in computed.values if every or before.get(id) != document.fields.get(id)]
+    if not ids:
+        return
+    input: JsonObject = {CAUSE: cause.value}
+    if source is not None:
+        input[SOURCE] = str(source)
+    names = sorted(set(changed))
+    if names:
+        input[CHANGED] = list(names)
+    # Beside processing, as `rules.running.entry_beside` writes one: in the current run, at
+    # `now`, taking no time.
+    await uow.processing_log.append(
+        NodeRun(
+            document_id=document.id,
+            node=Node.FIELDS,
+            run=document.processing.run,
+            result=NodeResult(
+                outcome=Outcome.OK,
+                model_version=TEMPLATE_FIELDS,
+                input=input,
+                output=computed_entry(computed, document.fields, ids),
+            ),
+            pipeline_version=version,
+            started_at=now,
+            duration=timedelta(0),
+        )
+    )
 
 
 async def has_template_fields(uow: UnitOfWork) -> bool:

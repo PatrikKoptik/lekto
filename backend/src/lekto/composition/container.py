@@ -924,6 +924,7 @@ def build_services(container: Container, settings: Settings | None = None) -> Se
             container.patterns,
             container.templates,
             max_text=settings.rule_max_text,
+            pipeline_version=__version__,
             desk=desk,
             links=links,
         ),
@@ -959,6 +960,7 @@ def build_services(container: Container, settings: Settings | None = None) -> Se
         metadata=container.metadata,
         rules=change_rules,
         templates=container.templates,
+        pipeline_version=__version__,
         text_max=settings.api_max_text,
     )
     trash = TrashService(uow, clock, days=settings.trash_days)
@@ -1058,7 +1060,9 @@ def build_services(container: Container, settings: Settings | None = None) -> Se
         documents=documents,
         inbox=inbox,
         pipeline=pipeline,
-        template_fields=TemplateFieldsService(uow, clock, container.templates),
+        template_fields=TemplateFieldsService(
+            uow, clock, container.templates, pipeline_version=__version__
+        ),
         editing=EditingService(
             uow,
             clock,

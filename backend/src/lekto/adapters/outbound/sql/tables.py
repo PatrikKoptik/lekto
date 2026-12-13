@@ -549,6 +549,8 @@ processing_log = Table(
     Column("pipeline_version", Text, nullable=False),
     Column("started_at", UtcDateTime, nullable=False),
     Column("duration_us", BigInteger, nullable=False),
+    # The newest entries of one kind (`ProcessingLog.newest`: computed template fields).
+    Index(None, "model_version", "seq"),
 )
 
 # --- what processing facts keep (`domain.first_runs`): rows go with their document --------------

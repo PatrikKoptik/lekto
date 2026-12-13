@@ -1013,7 +1013,12 @@ async def test_the_mail_text_gets_the_type_of_its_rule(world: World) -> None:
         await uow.commit()
     await _rule(world, admin, mailbox, user_id=person.id, text_type_id=letter.id)
     rules = ApplyRulesNode(
-        world.uow, world.object_store, RegexPatternMatcher(0.2), TEMPLATES, max_text=200_000
+        world.uow,
+        world.object_store,
+        RegexPatternMatcher(0.2),
+        TEMPLATES,
+        max_text=200_000,
+        pipeline_version="test",
     )
     pipeline = world.pipeline({Node.APPLY_RULES: rules})
     _deliver(world, mails.rich_mail())
@@ -1093,7 +1098,12 @@ async def test_a_document_rule_looks_at_the_mail_a_document_came_with(world: Wor
         ),
     )
     step = ApplyRulesNode(
-        world.uow, world.object_store, RegexPatternMatcher(0.2), TEMPLATES, max_text=200_000
+        world.uow,
+        world.object_store,
+        RegexPatternMatcher(0.2),
+        TEMPLATES,
+        max_text=200_000,
+        pipeline_version="test",
     )
     pipeline = world.pipeline({Node.APPLY_RULES: step})
     uploaded = await pipeline.receive(

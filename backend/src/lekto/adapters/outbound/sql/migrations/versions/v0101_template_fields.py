@@ -8,6 +8,9 @@ A field computed from a template has the assignment `template` and its template 
 `field_definitions.template` (`.knowledge/plans/template-fields.md`); every other field has none,
 so the upgrade leaves fields, values and rules as they are. The downgrade keeps a template
 field's values as values set by hand (`manual`), as switching it back does.
+
+What Lekto computed is logged (`processing_log.model_version` `fields:template`); an index finds
+the newest such entries.
 """
 
 from collections.abc import Sequence
@@ -28,9 +31,13 @@ _fields = sa.table(
 def upgrade() -> None:
     # SQLite adds the column in place.
     op.add_column("field_definitions", sa.Column("template", sa.Text(), nullable=True))
+    op.create_index(
+        op.f("ix_processing_log_model_version_seq"), "processing_log", ["model_version", "seq"]
+    )
 
 
 def downgrade() -> None:
+    op.drop_index(op.f("ix_processing_log_model_version_seq"), table_name="processing_log")
     op.execute(
         sa.update(_fields).where(_fields.c.assignment == "template").values(assignment="manual")
     )

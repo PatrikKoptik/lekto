@@ -3173,6 +3173,44 @@ class UnitOfWorkContract:
         async with uow_factory() as uow:
             assert len(await uow.processing_log.list_for(document.id)) == 3
 
+    async def test_newest_entries_of_one_kind(self, uow_factory: UnitOfWorkFactory) -> None:
+        owner, space = await owner_with_space(uow_factory)
+        documents = [builders.document(owner, space) for _ in range(3)]
+
+        def entry(document: Document, version: str | None, run: int) -> NodeRun:
+            return NodeRun(
+                document_id=document.id,
+                node=Node.FIELDS,
+                run=run,
+                result=NodeResult(outcome=Outcome.OK, model_version=version, output={"n": run}),
+                pipeline_version="0.1.0",
+                started_at=NOW,
+                duration=timedelta(0),
+            )
+
+        first, second, gone = documents
+        entries = [
+            entry(first, "fields:template", 1),
+            entry(second, "rules", 2),
+            entry(second, "fields:template", 3),
+            entry(gone, "fields:template", 4),
+            entry(first, "fields:template", 5),
+        ]
+        async with uow_factory() as uow:
+            for document in documents:
+                await uow.documents.add(document)
+            for item in entries:
+                await uow.processing_log.append(item)
+            await uow.commit()
+        async with uow_factory() as uow:
+            await uow.documents.remove(gone.id)
+            # The newest first, only that kind, none of a removed document.
+            found = await uow.processing_log.newest("fields:template", limit=10)
+            assert [item.result.output["n"] for item in found] == [5, 3, 1]
+            limited = await uow.processing_log.newest("fields:template", limit=2)
+            assert [item.result.output["n"] for item in limited] == [5, 3]
+            assert await uow.processing_log.newest("person", limit=10) == []
+
     # --- removal and references -----------------------------------------------------------------
 
     async def test_a_document_whose_filing_failed_is_read_back(

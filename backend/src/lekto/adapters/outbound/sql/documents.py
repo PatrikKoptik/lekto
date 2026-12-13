@@ -721,6 +721,16 @@ class SqlProcessingLog(ProcessingLog):
         )
         return [_node_run(row) for row in rows]
 
+    async def newest(self, model_version: str, *, limit: int) -> list[NodeRun]:
+        log = t.processing_log
+        rows = await self._tx.read(
+            select(log)
+            .where(log.c.model_version == model_version)
+            .order_by(log.c.seq.desc())
+            .limit(limit)
+        )
+        return [_node_run(row) for row in rows]
+
 
 def _node_run(row: Row[Any]) -> NodeRun:
     return NodeRun(

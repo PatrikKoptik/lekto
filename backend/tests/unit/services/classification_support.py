@@ -186,6 +186,7 @@ def rules_step(world: World) -> ApplyRulesNode:
         RegexPatternMatcher(0.2),
         builders.TEMPLATES,
         max_text=200_000,
+        pipeline_version="test",
     )
 
 

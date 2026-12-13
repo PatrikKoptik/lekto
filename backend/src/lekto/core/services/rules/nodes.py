@@ -30,13 +30,13 @@ from lekto.core.domain.reasons import Reason, ReasonCode, because, reasons_to_js
 from lekto.core.domain.rule_planner import Mode
 from lekto.core.domain.rules import Rule, Trigger
 from lekto.core.domain.sorting import sort_key
-from lekto.core.domain.template_fields import Computed
+from lekto.core.domain.template_fields import Cause, Computed
 from lekto.core.ports.object_store import ObjectStore
 from lekto.core.ports.patterns import PatternMatcher
 from lekto.core.ports.templates import TemplateRenderer
 from lekto.core.ports.unit_of_work import UnitOfWork, UnitOfWorkFactory
 from lekto.core.services._access import field_definitions
-from lekto.core.services._template_fields import compute_document
+from lekto.core.services._template_fields import compute_document, log_computed
 from lekto.core.services.inbox import MODEL_NODES, latest_entries
 from lekto.core.services.rules.running import (
     BACK_AND_FORTH,
@@ -95,16 +95,19 @@ class ApplyRulesNode:
         templates: TemplateRenderer,
         *,
         max_text: int,
+        pipeline_version: str,
         desk: TaskDesk | None = None,
         links: Links | None = None,
     ) -> None:
         """`desk`: places the tasks of steps that ask (without, no rule asks); `links`
-        (`LEKTO_PUBLIC_URL`): the document's link in what a step asks with."""
+        (`LEKTO_PUBLIC_URL`): the document's link in what a step asks with;
+        `pipeline_version`: in the log entry of the template fields computed."""
         self._uow = uow
         self._store = store
         self._matcher = matcher
         self._templates = templates
         self._max_text = max_text
+        self._version = pipeline_version
         self._desk = desk
         self._links = links
 
@@ -121,6 +124,7 @@ class ApplyRulesNode:
             prepared,
             self._matcher,
             self._templates,
+            self._version,
             desk=self._desk if asks else None,
             links=self._links,
         )
@@ -146,6 +150,7 @@ class RulesResult:
     prepared: Prepared
     matcher: PatternMatcher
     templates: TemplateRenderer
+    version: str
     desk: TaskDesk | None = None
     links: Links | None = None
 
@@ -317,6 +322,10 @@ class RulesResult:
         computed = await compute_document(
             uow, self.templates, document, now, definitions=definitions
         )
+        if not probe:
+            await log_computed(
+                uow, document, computed, {}, Cause.INTAKE, version=self.version, now=now, every=True
+            )
         result = _waiting_for_hand(document, definitions, result, computed)
         return _Chain(result, asks, waiting, failed=False)
 

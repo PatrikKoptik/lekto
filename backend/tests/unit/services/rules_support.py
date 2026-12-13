@@ -252,6 +252,7 @@ class RuleWorld:
             self.world.object_store,
             rules=self.change_rules,
             templates=builders.TEMPLATES,
+            pipeline_version="test",
         )
 
     @property
@@ -275,6 +276,7 @@ class RuleWorld:
                 self.matcher,
                 TEMPLATES,
                 max_text=MAX_TEXT,
+                pipeline_version="test",
                 desk=self.world.desk(),
                 links=builders.LINKS,
             ),

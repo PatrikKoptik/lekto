@@ -18,17 +18,21 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from enum import StrEnum
 
+from lekto.core.domain.classification import field_key
 from lekto.core.domain.errors import MissingValueError, ValidationError
 from lekto.core.domain.fields import (
     FieldDefinition,
     FieldValue,
     Writing,
     field_order,
+    field_to_json,
     read_written,
     template_key,
 )
 from lekto.core.domain.ids import DocumentTypeId, FieldId
+from lekto.core.domain.json_value import JsonObject, JsonValue
 from lekto.core.domain.reasons import Reason, ReasonCode, because
 from lekto.core.domain.templates import (
     FIELD,
@@ -213,6 +217,58 @@ class Computed:
 
     values: dict[FieldId, FieldValue | None]
     empty: dict[FieldId, Reason]
+
+
+class Cause(StrEnum):
+    """Why Lekto computed a document's template fields, in its log (`pipeline.TEMPLATE_FIELDS`,
+    `computed_entry`)."""
+
+    INTAKE = "intake"
+    """Processing computed them, before its rules and after them."""
+    CHANGE = "change"
+    """A person changed the document (`CHANGED`: what)."""
+    UPDATE = "update"
+    """The document changed otherwise: moved, restored, by a rule applied on request or an
+    action on many documents."""
+    FOLLOW = "follow"
+    """A document they read changed (`SOURCE`)."""
+    TEMPLATE = "template"
+    """A template field was saved: a new one, a changed template, a field switched to one."""
+    RECOMPUTE = "recompute"
+    """An admin computed a field anew."""
+    SPACE = "space"
+    """The members of a space changed, and so who reads the documents they read."""
+
+
+CAUSE = "cause"
+SOURCE = "source"
+CHANGED = "changed"
+"""Keys of the input of a `TEMPLATE_FIELDS` entry: the `Cause`, the document whose change it
+followed, what the person changed (field keys and the names of `templates.NAMES`)."""
+VALUES = "values"
+EMPTY = "empty"
+"""Keys of its output: the values written (by field key, null: empty) and, for an empty one,
+why (`Reason.to_json`)."""
+
+
+def computed_entry(
+    computed: Computed,
+    fields: Mapping[FieldId, FieldValue],
+    ids: Iterable[FieldId],
+) -> JsonObject:
+    """The output of a `TEMPLATE_FIELDS` entry for the template fields `ids` among `computed`:
+    their values as the document has them now (`fields`) and why an empty one is empty."""
+    values: dict[str, JsonValue] = {}
+    empty: dict[str, JsonValue] = {}
+    for id in ids:
+        value = fields.get(id)
+        values[field_key(id)] = None if value is None else field_to_json(value)
+        if value is None and id in computed.empty:
+            empty[field_key(id)] = computed.empty[id].to_json()
+    output: JsonObject = {VALUES: values}
+    if empty:
+        output[EMPTY] = empty
+    return output
 
 
 def compute(

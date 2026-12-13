@@ -30,15 +30,17 @@ from lekto.core.domain.events import (
 from lekto.core.domain.fields import FieldDefinition
 from lekto.core.domain.ids import DocumentId, FieldId, SpaceId
 from lekto.core.domain.jobs import Job, RetryPolicy
-from lekto.core.domain.json_value import JsonObject
+from lekto.core.domain.json_value import JsonObject, JsonValue
 from lekto.core.domain.master_data import Assignment
-from lekto.core.domain.reasons import Action, ReasonCode, because
+from lekto.core.domain.pipeline import TEMPLATE_FIELDS, NodeRun
+from lekto.core.domain.reasons import Action, Reason, ReasonCode, because
 from lekto.core.domain.rights import Actor
+from lekto.core.domain.template_fields import CAUSE, CHANGED, EMPTY, SOURCE, VALUES, Cause
 from lekto.core.ports.clock import Clock
 from lekto.core.ports.repository import DocumentFilter
 from lekto.core.ports.templates import TemplateRenderer
 from lekto.core.ports.unit_of_work import UnitOfWork, UnitOfWorkFactory
-from lekto.core.services._access import field_definitions, require_admin
+from lekto.core.services._access import field_definitions, load_actor, require_admin
 from lekto.core.services._jobs import LEASE, JobRunner, payload_document
 from lekto.core.services._pages import document_pages
 from lekto.core.services._template_fields import (
@@ -50,6 +52,8 @@ from lekto.core.services._template_fields import (
     computed_for,
     dependents,
     has_template_fields,
+    log_computed,
+    payload_cause,
     queue_compute,
     queue_follow,
     queue_recompute,
@@ -65,6 +69,11 @@ _RETRY = RetryPolicy(max_attempts=5, delay=timedelta(minutes=1))
 MAX_PREVIEW = 2000
 """The documents with a value whose new value switching a field to a template computes for its
 numbers; more are counted, not computed."""
+
+COMPUTED_SHOWN = 20
+"""The latest values of a template field shown at most (`computed_values`)."""
+_COMPUTED_LOOKED_AT = 500
+"""The latest log entries of computed template fields looked at for them."""
 
 _FOLLOWED = (DocumentUpdated, DocumentMoved, DocumentTrashed, DocumentRestored)
 """The events of a change of a document that template fields may read; a lane set ends
@@ -85,6 +94,22 @@ class SwitchPreview:
     by_person: int
 
 
+@dataclass(frozen=True)
+class ComputedValue:
+    """A value Lekto computed for a template field, from the document's log: `value` as the
+    field's JSON (None: it became empty, `empty` says why), when (`at`) and why (`cause`;
+    with `Cause.CHANGE` what the person changed, with `Cause.FOLLOW` the document followed,
+    `source`, if the caller may read it)."""
+
+    document: Document
+    value: JsonValue
+    at: datetime
+    cause: Cause
+    changed: tuple[str, ...]
+    source: Document | None
+    empty: Reason | None
+
+
 class TemplateFieldsService:
     job_kinds = (COMPUTE_JOB, FOLLOW_JOB, RECOMPUTE_JOB)
     """The kinds of jobs `run_next_job` runs."""
@@ -95,11 +120,14 @@ class TemplateFieldsService:
         clock: Clock,
         templates: TemplateRenderer,
         *,
+        pipeline_version: str,
         lease: timedelta = LEASE,
     ) -> None:
+        """`pipeline_version`: in the log entries of what it computes."""
         self._uow = uow
         self._clock = clock
         self._templates = templates
+        self._version = pipeline_version
         self._lease = lease
         self._jobs = JobRunner(uow, clock)
 
@@ -117,7 +145,7 @@ class TemplateFieldsService:
                     because(ReasonCode.TEMPLATE_ONLY_FOR_TEMPLATE_FIELDS, name=definition.name)
                 )
             count = await uow.documents.count(_of_types(definition), None)
-            await queue_recompute(uow, self._clock.now(), field=id)
+            await queue_recompute(uow, self._clock.now(), field=id, cause=Cause.RECOMPUTE)
             await uow.commit()
         return count
 
@@ -147,6 +175,60 @@ class TemplateFieldsService:
                 if await _by_person(uow, document, current):
                     by_person += 1
         return SwitchPreview(len(values), len(documents), changed, emptied, by_person)
+
+    async def computed_values(self, actor: Actor, id: FieldId) -> tuple[ComputedValue, ...]:
+        """The values Lekto computed last for the field `id`, each document's latest, on
+        documents within the caller's reach: the newest first, at most `COMPUTED_SHOWN`.
+        NotFoundError for a field that does not exist."""
+        key = field_key(id)
+        async with self._uow() as uow:
+            await load_actor(uow, actor)
+            await uow.fields.get(id)
+            entries = await uow.processing_log.newest(TEMPLATE_FIELDS, limit=_COMPUTED_LOOKED_AT)
+            latest: dict[DocumentId, NodeRun] = {}
+            for entry in entries:
+                values = entry.result.output.get(VALUES)
+                if isinstance(values, dict) and key in values:
+                    latest.setdefault(entry.document_id, entry)
+            sources = {
+                source for entry in latest.values() if (source := _source(entry)) is not None
+            }
+            hexes = frozenset(item.hex for item in [*latest, *sources])
+            readable = (
+                await uow.documents.query_visible(
+                    actor.id, DocumentFilter(ids=hexes), limit=len(hexes)
+                )
+                if hexes
+                else []
+            )
+        documents = {document.id: document for document in readable}
+        found: list[ComputedValue] = []
+        for document_id, entry in latest.items():
+            document = documents.get(document_id)
+            if document is None:
+                continue
+            output, input = entry.result.output, entry.result.input
+            values, empty = output[VALUES], output.get(EMPTY)
+            assert isinstance(values, dict)
+            reason = empty.get(key) if isinstance(empty, dict) else None
+            changed = input.get(CHANGED)
+            source = _source(entry)
+            found.append(
+                ComputedValue(
+                    document=document,
+                    value=values[key],
+                    at=entry.started_at,
+                    cause=Cause(str(input.get(CAUSE, Cause.FOLLOW.value))),
+                    changed=tuple(str(name) for name in changed)
+                    if isinstance(changed, list)
+                    else (),
+                    source=None if source is None else documents.get(source),
+                    empty=_reason(reason),
+                )
+            )
+            if len(found) == COMPUTED_SHOWN:
+                break
+        return tuple(found)
 
     # --- the event subscriber ------------------------------------------------------------------
 
@@ -188,10 +270,19 @@ class TemplateFieldsService:
             await self._jobs.invalid(job, error)
             return
 
+        follow = job.kind == FOLLOW_JOB
+        try:
+            cause, source = (Cause.UPDATE, None) if follow else payload_cause(job.payload)
+        except ValueError as error:
+            await self._jobs.invalid(job, error)
+            return
+
         async def store() -> None:
             async with self._uow() as uow:
                 now = self._clock.now()
-                result = await self._compute(uow, document_id, now, follow=job.kind == FOLLOW_JOB)
+                result = await self._compute(
+                    uow, document_id, now, cause, source=source, follow=follow
+                )
                 await uow.jobs.complete(job, now=now, result=result)
                 await uow.commit()
 
@@ -203,11 +294,19 @@ class TemplateFieldsService:
             )
 
     async def _compute(
-        self, uow: UnitOfWork, id: DocumentId, now: datetime, *, follow: bool
+        self,
+        uow: UnitOfWork,
+        id: DocumentId,
+        now: datetime,
+        cause: Cause,
+        *,
+        source: DocumentId | None,
+        follow: bool,
     ) -> JsonObject:
-        """Compute the document's template fields and store what changed; with `follow`, queue
-        `COMPUTE_JOB` for the documents that read it. One in the trash is not computed, but
-        followed (they no longer see it); one still in processing is left to it."""
+        """Compute the document's template fields for `cause` and store and log what changed;
+        with `follow`, queue `COMPUTE_JOB` for the documents that read it. One in the trash is
+        not computed, but followed (they no longer see it); one still in processing is left to
+        it."""
         document = await uow.documents.find_with_trash(id)
         if document is None:
             return {}
@@ -217,12 +316,30 @@ class TemplateFieldsService:
         definitions = await field_definitions(uow)
         changed = False
         if not trashed:
-            changed = await _computed(uow, self._templates, document, now, definitions)
+            before = dict(document.fields)
+            computed = await compute_document(
+                uow, self._templates, document, now, definitions=definitions
+            )
+            events = document.pull_events()
+            changed = computed is not None and bool(events)
+            if changed:
+                await uow.documents.update(document)
+                await uow.outbox.add(events)
+                await log_computed(
+                    uow,
+                    document,
+                    computed,
+                    before,
+                    cause,
+                    version=self._version,
+                    now=now,
+                    source=source,
+                )
         result: JsonObject = {"changed": changed}
         if follow:
             following = await dependents(uow, self._templates, document, definitions)
             for other in following:
-                await queue_compute(uow, other, now)
+                await queue_compute(uow, other, now, Cause.FOLLOW, source=document.id)
             result["followed"] = len(following)
         return result
 
@@ -232,7 +349,7 @@ class TemplateFieldsService:
         documents: what they see of them may change. Oldest first, so that a series computes in
         its order."""
         try:
-            field, space = _recompute_payload(job.payload)
+            field, space, cause = _recompute_payload(job.payload)
         except (KeyError, ValueError) as error:
             await self._jobs.invalid(job, error)
             return
@@ -250,7 +367,7 @@ class TemplateFieldsService:
                 for index, document in enumerate(ordered):
                     # Due at once, one after the other: the claim goes by when they are due.
                     due = now - timedelta(microseconds=len(ordered) - index)
-                    await queue_compute(uow, document.id, due)
+                    await queue_compute(uow, document.id, due, cause)
                 result: JsonObject = {"documents": len(ordered)}
                 if space is not None:
                     result["space"] = str(space)
@@ -258,23 +375,6 @@ class TemplateFieldsService:
                 await uow.commit()
         except Exception as error:
             await self._jobs.failed(job, error, _RETRY, "computing a template field anew failed")
-
-
-async def _computed(
-    uow: UnitOfWork,
-    templates: TemplateRenderer,
-    document: Document,
-    now: datetime,
-    definitions: Mapping[FieldId, FieldDefinition],
-) -> bool:
-    """Compute and store the document's template fields; whether a value changed."""
-    computed = await compute_document(uow, templates, document, now, definitions=definitions)
-    events = document.pull_events()
-    if computed is None or not events:
-        return False
-    await uow.documents.update(document)
-    await uow.outbox.add(events)
-    return True
 
 
 def _of_types(definition: FieldDefinition) -> DocumentFilter:
@@ -305,10 +405,31 @@ def _oldest(document: Document) -> tuple[bool, str, datetime]:
     return (dated is None, "" if dated is None else dated.isoformat(), document.created_at)
 
 
-def _recompute_payload(payload: JsonObject) -> tuple[FieldId | None, SpaceId | None]:
+def _reason(data: JsonValue) -> Reason | None:
+    """Why a computed field is empty, from the log; none for one a newer version wrote."""
+    if data is None:
+        return None
+    try:
+        return Reason.from_json(data)
+    except ValidationError:
+        return None
+
+
+def _source(entry: NodeRun) -> DocumentId | None:
+    """The document whose change a `TEMPLATE_FIELDS` entry followed, if any."""
+    source = entry.result.input.get(SOURCE)
+    try:
+        return None if source is None else DocumentId(UUID(str(source)))
+    except ValueError:
+        return None
+
+
+def _recompute_payload(payload: JsonObject) -> tuple[FieldId | None, SpaceId | None, Cause]:
+    """The field or the space of a `RECOMPUTE_JOB`, and why."""
     if "field" in payload:
-        return FieldId(UUID(str(payload["field"]))), None
-    return None, SpaceId(UUID(str(payload["space"])))
+        cause = Cause(str(payload.get(CAUSE, Cause.TEMPLATE.value)))
+        return FieldId(UUID(str(payload["field"]))), None, cause
+    return None, SpaceId(UUID(str(payload["space"]))), Cause.SPACE
 
 
 async def _by_person(uow: UnitOfWork, document: Document, field: FieldDefinition) -> bool:

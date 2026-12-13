@@ -976,6 +976,17 @@ class MemoryProcessingLog(ProcessingLog):
         entries = [*self._uow._db.processing_log, *self._uow._log]
         return [copy.deepcopy(entry) for entry in entries if entry.document_id == document]
 
+    async def newest(self, model_version: str, *, limit: int) -> list[NodeRun]:
+        self._uow._check_open()
+        entries = [*self._uow._db.processing_log, *self._uow._log]
+        found = [
+            entry
+            for entry in reversed(entries)
+            if entry.result.model_version == model_version
+            and self._uow._row(DOCUMENTS, entry.document_id) is not _REMOVED
+        ]
+        return [copy.deepcopy(entry) for entry in found[:limit]]
+
 
 class MemoryDocumentVersionRepository(DocumentVersionRepository):
     def __init__(self, uow: MemoryUnitOfWork) -> None:
