@@ -1306,6 +1306,8 @@
 	"field_def_choices_hint": "Eine Option je Zeile.",
 	"field_def_description": "Beschreibung für das Modell",
 	"field_def_description_hint": "Was in das Feld gehört und wie es auf Dokumenten heißt, z. B. „Gesamtbrutto des Monats, nicht das Grundgehalt; steht als Gesamt-Brutto“. Der Name des Felds steht meist auf keinem Dokument.",
+	"field_def_description_manual": "Beschreibung",
+	"field_def_description_manual_hint": "Steht im Formular des Dokuments unter dem Feld, z. B. woher der Wert kommt oder wie er geschrieben wird.",
 	"field_def_manual": "Von Hand",
 	"field_def_assignment": "Wert",
 	"field_def_assignment_hint": "Gelesen: das Modell liest ihn aus dem Dokument. Von Hand: eine Person oder eine Regel trägt ihn ein; ist er Pflicht, wartet das Dokument so lange. Aus Template: Lekto rechnet ihn, niemand sonst setzt ihn.",

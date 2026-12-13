@@ -471,10 +471,12 @@ describe('a field computed from a template', () => {
 		await userEvent.type(await screen.findByLabelText(m.field_name()), 'Zahlbar bis');
 		await userEvent.click(screen.getByRole('radio', { name: new RegExp(m.field_def_template()) }));
 		// The description is for the model only: a template field has none to give. One set by
-		// hand keeps it, the form shows it below the field.
+		// hand keeps it as a note the form shows below the field, named so.
 		expect(screen.queryByLabelText(m.field_def_description())).toBeNull();
 		await userEvent.click(screen.getByRole('radio', { name: new RegExp(m.field_def_manual()) }));
-		expect(screen.getByLabelText(m.field_def_description())).toBeTruthy();
+		expect(screen.getByLabelText(m.field_def_description_manual())).toBeTruthy();
+		expect(screen.getByText(m.field_def_description_manual_hint())).toBeTruthy();
+		expect(screen.queryByLabelText(m.field_def_description())).toBeNull();
 		await userEvent.click(screen.getByRole('radio', { name: new RegExp(m.field_def_template()) }));
 		const save = screen.getByRole('button', { name: m.save() }) as HTMLButtonElement;
 		expect(save.disabled).toBe(true);

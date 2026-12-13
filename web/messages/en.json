@@ -1306,6 +1306,8 @@
 	"field_def_choices_hint": "One option per line.",
 	"field_def_description": "Description for the model",
 	"field_def_description_hint": "What belongs in the field and how documents call it, e.g. “the month's gross total, not the base salary; printed as Gesamt-Brutto”. The field's name is rarely on a document.",
+	"field_def_description_manual": "Description",
+	"field_def_description_manual_hint": "Shown below the field in the document's form, e.g. where the value comes from or how to write it.",
 	"field_def_manual": "By hand",
 	"field_def_assignment": "Value",
 	"field_def_assignment_hint": "Read: the model reads it from the document. By hand: a person or a rule enters it; a required one keeps the document waiting until then. From a template: Lekto computes it; nothing else sets it.",

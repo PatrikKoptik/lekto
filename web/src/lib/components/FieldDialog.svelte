@@ -405,10 +405,15 @@
 			{/if}
 		{:else}
 			<Field.Field>
+				<!-- Read: what the model looks for. By hand: only a note below the field in the form. -->
 				<HintLabel
 					for="field-def-description"
-					label={m.field_def_description()}
-					hint={m.field_def_description_hint()}
+					label={assignment === 'manual'
+						? m.field_def_description_manual()
+						: m.field_def_description()}
+					hint={assignment === 'manual'
+						? m.field_def_description_manual_hint()
+						: m.field_def_description_hint()}
 					hintId="field-def-description-hint"
 				/>
 				<Textarea
