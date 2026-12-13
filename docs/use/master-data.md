@@ -93,7 +93,7 @@ period. The step **Fields** reads them ([Fields](deciding.md#fields)).
 | **Data type** | **Text**, **Number**, **Amount**, **Date**, **Yes/No**, **Choice**, **Link** or **Period**; it cannot be changed later. An amount carries its currency with each value |
 | **Options** | the values of a choice, one per line |
 | **Value** | **Read**: the model reads it from the document. **By hand**: Lekto never asks the model for it; a person or a rule sets it, and a required one keeps the document in the inbox until someone does. **From a template**: Lekto computes it |
-| **Description for the model** | with **Read**: what belongs in the field and how documents call it, up to 300 characters: field names are often internal ones no document shows |
+| **Description for the model** | with **Read** or **By hand**: what belongs in the field and how documents call it, up to 300 characters: field names are often internal ones no document shows |
 | **Template** | with **From a template**: what Lekto computes the field from, up to 4,000 characters; below it what it gives with the newest document of the field's types |
 | **Template key** | how templates of rules and title patterns write the field |
 | **Order** | where the field stands in the document view and every choice; smaller numbers first, the same number by name |
