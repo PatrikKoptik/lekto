@@ -31,6 +31,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import { FIELD_TYPES, fieldTypeLabel } from '#lib/fields.ts';
 	import type { DocumentType, FieldDefinition } from '#lib/masterdata.svelte.ts';
+	import { formatNumber } from '#lib/i18n.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
 	type DataType = components['schemas']['FieldType'];
@@ -165,6 +166,8 @@
 
 	const isChoice = $derived((initial?.data_type ?? dataType) === 'choice');
 	const wasTemplate = $derived(initial?.assignment === 'template');
+	// The documents with a value: counted of every user, else as the list counted them.
+	const valued = $derived(counts?.valued ?? initial?.document_count ?? 0);
 	// A saved field switched to a template, or its template changed: saving asks first.
 	const switching = $derived(
 		initial !== null &&
@@ -274,7 +277,11 @@
 		const { documents } = await unwrap(
 			api.POST('/api/v1/fields/{id}/recompute', { params: { path: { id: initial.id } } })
 		);
-		toast.success(m.field_recompute_started({ name, count: documents }), {
+		const said =
+			documents === 1
+				? m.field_recompute_started_one({ name })
+				: m.field_recompute_started({ name, count: formatNumber(documents) });
+		toast.success(said, {
 			action: {
 				label: m.rule_apply_jobs(),
 				onClick: () => {
@@ -305,7 +312,9 @@
 	ondelete={initial ? remove : undefined}
 	deleteTitle={m.master_delete({ name: initial?.name ?? '' })}
 	deleteDescription={wasTemplate
-		? m.field_delete_computed({ count: counts?.valued ?? initial?.document_count ?? 0 })
+		? valued === 1
+			? m.field_delete_computed_one()
+			: m.field_delete_computed({ count: formatNumber(valued) })
 		: m.master_delete_confirm()}
 	{tabs}
 	bind:tab
@@ -387,7 +396,9 @@
 					</Button>
 					{#if counts}
 						<span class="text-meta text-muted-foreground">
-							{m.field_recompute_line({ count: counts.applies })}
+							{counts.applies === 1
+								? m.field_recompute_line_one()
+								: m.field_recompute_line({ count: formatNumber(counts.applies) })}
 						</span>
 					{/if}
 				</div>
@@ -412,7 +423,9 @@
 		{#if wasTemplate && assignment !== 'template'}
 			<Alert.Root variant="note" role="note">
 				<Alert.Description>
-					{m.field_left_template({ count: counts?.valued ?? initial?.document_count ?? 0 })}
+					{valued === 1
+						? m.field_left_template_one()
+						: m.field_left_template({ count: formatNumber(valued) })}
 				</Alert.Description>
 			</Alert.Root>
 		{/if}
@@ -496,10 +509,12 @@
 <ConfirmDialog
 	bind:open={asking}
 	title={wasTemplate ? m.field_switch_changed_title() : m.field_switch_title()}
-	description={m.field_switch_text({
-		name: initial?.name ?? '',
-		count: switched?.documents ?? 0
-	})}
+	description={switched?.documents === 1
+		? m.field_switch_text_one({ name: initial?.name ?? '' })
+		: m.field_switch_text({
+				name: initial?.name ?? '',
+				count: formatNumber(switched?.documents ?? 0)
+			})}
 	confirmLabel={wasTemplate ? m.field_switch_changed_confirm() : m.field_switch_confirm()}
 	destructive={false}
 	onconfirm={async () => {
@@ -512,14 +527,19 @@
 		<ul class="flex flex-col text-sm">
 			{#each [{ count: switched.changed, text: m.field_switch_changed() }, { count: switched.emptied, text: m.field_switch_emptied() }, { count: switched.by_person, text: m.field_switch_by_person() }] as row (row.text)}
 				<li class="flex items-baseline gap-3 border-t py-1.5">
-					<span class="min-w-9 text-right text-base font-semibold tabular-nums">{row.count}</span>
+					<span class="min-w-9 text-right text-base font-semibold tabular-nums">
+						{formatNumber(row.count)}
+					</span>
 					<span>{row.text}</span>
 				</li>
 			{/each}
 		</ul>
 		<p class="text-meta text-muted-foreground">
 			{#if switched.checked < switched.documents}
-				{m.field_switch_checked({ checked: switched.checked, count: switched.documents })}
+				{m.field_switch_checked({
+					checked: formatNumber(switched.checked),
+					count: formatNumber(switched.documents)
+				})}
 			{/if}
 			{m.field_switch_after()}
 		</p>
@@ -530,7 +550,9 @@
 	<ConfirmDialog
 		bind:open={recomputing}
 		title={m.field_recompute_title({ name: initial.name })}
-		description={m.field_recompute_text({ count: counts?.applies ?? 0 })}
+		description={counts?.applies === 1
+			? m.field_recompute_text_one()
+			: m.field_recompute_text({ count: formatNumber(counts?.applies ?? 0) })}
 		detail={m.field_recompute_detail()}
 		confirmLabel={m.field_recompute_confirm()}
 		destructive={false}

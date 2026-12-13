@@ -36,6 +36,7 @@
 		type TemplatePurpose,
 		type TypeKey
 	} from '#lib/templates/values.ts';
+	import EmptyNote from '#lib/components/EmptyNote.svelte';
 	import SectionTitle from '#lib/components/page/SectionTitle.svelte';
 	import * as Tooltip from '#lib/components/ui/tooltip/index.ts';
 	import { mergeProps } from 'bits-ui';
@@ -317,7 +318,7 @@
 						{m.template_related()}
 					</SectionTitle>
 					{#if relatedTypes.length === 0}
-						<p class="text-sm text-muted-foreground">{m.template_related_none()}</p>
+						<EmptyNote size="line">{m.template_related_none()}</EmptyNote>
 					{:else}
 						<Card as="ul" size="flush" class="divide-y overflow-hidden">
 							{#each relatedTypes as type (type.id)}
