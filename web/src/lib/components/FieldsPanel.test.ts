@@ -568,6 +568,55 @@ describe('a field computed from a template', () => {
 		expect(within(row).getByText(m.field_def_template_short(), { exact: false })).toBeTruthy();
 	});
 
+	it('shows in its tab "Werte" what Lekto computed, and why', async () => {
+		serveTemplates(undefined, {
+			'GET /api/v1/fields/f4/computed': () => ({
+				latest: [
+					{
+						document_id: 'd1',
+						title: 'Rechnung Stadtwerke 11/2026',
+						document_date: '2026-11-11',
+						value: '2026-11-25',
+						computed_at: '2026-12-12T09:14:00Z',
+						cause: 'change',
+						changed: ['document_date', 'field:f2'],
+						source: null,
+						empty: null
+					},
+					{
+						document_id: 'd2',
+						title: 'Rechnung Stadtwerke 12/2026',
+						document_date: null,
+						value: null,
+						computed_at: '2026-12-12T08:50:00Z',
+						cause: 'intake',
+						changed: [],
+						source: null,
+						empty: {
+							code: 'template_field_missing',
+							params: { field: 'Zahlbar bis', value: 'document_date' },
+							subject: null,
+							field: null,
+							rule: null
+						}
+					}
+				]
+			})
+		});
+		const dialog = await edit('Zahlbar bis');
+		const tab = await within(dialog).findByText(m.master_tab_values());
+		await vi.waitFor(() => expect(tab.closest('button')?.textContent).toContain('312'));
+		await userEvent.click(tab);
+		// 340 documents of its types, 312 with a value.
+		expect(await within(dialog).findByText('28')).toBeTruthy();
+		expect(await within(dialog).findByText('Rechnung Stadtwerke 11/2026')).toBeTruthy();
+		const what = m.computed_cause_change({ what: `${m.field_date()}, Betrag` });
+		expect(within(dialog).getByText(what)).toBeTruthy();
+		expect(within(dialog).getByText(m.computed_missing({ value: 'document_date' }))).toBeTruthy();
+		// No verdicts: no model reads it.
+		expect(within(dialog).queryByText(m.automation_verdict_taken())).toBeNull();
+	});
+
 	it('says how many values go with a template field deleted', async () => {
 		serveTemplates();
 		const dialog = await edit('Zahlbar bis');

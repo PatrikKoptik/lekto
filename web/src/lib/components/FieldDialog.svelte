@@ -17,6 +17,7 @@
 	import AssignmentList from '#lib/components/AssignmentList.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import EditorShell from '#lib/components/EditorShell.svelte';
+	import ComputedValuesTab from '#lib/components/ComputedValuesTab.svelte';
 	import FieldValuesTab from '#lib/components/FieldValuesTab.svelte';
 	import HintLabel from '#lib/components/HintLabel.svelte';
 	import InfoHint from '#lib/components/InfoHint.svelte';
@@ -103,7 +104,12 @@
 			label: m.master_types(),
 			count: global ? m.field_def_scope_all_short() : scope.length
 		},
-		...(counted > 0 ? [{ value: 'values', label: m.master_tab_values(), count: counted }] : [])
+		// A template field's: what Lekto computed, from the start.
+		...(initial?.assignment === 'template'
+			? [{ value: 'values', label: m.master_tab_values(), count: counts?.valued }]
+			: counted > 0
+				? [{ value: 'values', label: m.master_tab_values(), count: counted }]
+				: [])
 	]);
 
 	// How many documents have a value and how many it applies to, of every user (admins only).
@@ -480,6 +486,8 @@
 				/>
 			{/if}
 		</fieldset>
+	{:else if tab === 'values' && initial?.assignment === 'template'}
+		<ComputedValuesTab field={initial} {counts} />
 	{:else if tab === 'values' && values && initial}
 		<FieldValuesTab field={initial} {values} />
 	{/if}
