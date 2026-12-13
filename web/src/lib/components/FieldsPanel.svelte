@@ -136,13 +136,14 @@
 		return field.description || (field.choices.length > 0 ? field.choices.join(', ') : null);
 	}
 
-	/** What else it holds: a position other than 0, set by hand only. */
+	/** What else it holds: a position other than 0, a value set by hand or computed. */
 	function factsOf(field: FieldDefinition): Fact[] {
 		const facts: Fact[] = [];
 		if (field.position !== 0) {
 			facts.push({ text: m.field_def_position_short({ position: formatNumber(field.position) }) });
 		}
 		if (field.assignment === 'manual') facts.push({ text: m.field_def_manual_short() });
+		if (field.assignment === 'template') facts.push({ text: m.field_def_template_short() });
 		return facts;
 	}
 </script>

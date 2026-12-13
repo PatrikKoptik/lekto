@@ -15,6 +15,7 @@ import { fieldOf } from '#lib/testing/master-data.ts';
 import { settled } from '#lib/testing/time.ts';
 import { testPage } from '#lib/testing/page-state.svelte.ts';
 import { goto } from '$app/navigation';
+import { toast } from 'svelte-sonner';
 
 vi.mock('$app/state', () => import('#lib/testing/app-state.ts'));
 vi.mock('$app/navigation', () => import('#lib/testing/navigation.ts'));
@@ -242,7 +243,7 @@ describe('FieldsPanel', () => {
 		render(WithDialogs, { component: FieldsPanel });
 		masterDataDialogs.open('fields');
 		await userEvent.type(await screen.findByLabelText(m.field_name()), 'ASN');
-		await userEvent.click(screen.getByLabelText(m.field_def_manual()));
+		await userEvent.click(screen.getByRole('radio', { name: new RegExp(m.field_def_manual()) }));
 		await userEvent.click(screen.getByRole('button', { name: m.save() }));
 		const post = fetchMock.mock.calls.map((call) => call[0]).find((call) => call.method === 'POST');
 		expect(await post?.json()).toMatchObject({ name: 'ASN', assignment: 'manual' });
@@ -412,5 +413,168 @@ describe('FieldsPanel', () => {
 		expect(await screen.findByText('Feld 25')).toBeTruthy();
 		expect(screen.queryByText('Feld 26')).toBeNull();
 		expect(screen.getByText(m.pagination_range({ from: '1', to: '25', total: '30' }))).toBeTruthy();
+	});
+});
+
+describe('a field computed from a template', () => {
+	const TEMPLATE = "{{ document_date | shift: '14 days' }}";
+	const due = fieldOf({
+		id: 'f4',
+		name: 'Zahlbar bis',
+		key: 'zahlbar_bis',
+		data_type: 'date',
+		document_type_ids: [INVOICE],
+		assignment: 'template',
+		template: TEMPLATE,
+		document_count: 312
+	});
+	const requests = () => fetchMock.mock.calls.map((call) => call[0] as Request);
+	const sent = (method: string, path: string) =>
+		requests().find((call) => call.method === method && new URL(call.url).pathname === path);
+
+	/** The panel with `fields`, the documents counted, a template's preview and example. */
+	function serveTemplates(fields = [...FIELDS, due], more: Routes = {}) {
+		serve({
+			'GET /api/v1/fields': () => fields,
+			'GET /api/v1/fields/f4/values': () => ({ since: null, counts: {}, latest: [] }),
+			'GET /api/v1/documents/count': (_, url) => ({
+				total: url.searchParams.get('field_id') ? 312 : 340
+			}),
+			'GET /api/v1/documents': () => ({
+				items: [{ id: 'd1', title: 'Rechnung Stadtwerke', original_filename: 'r.pdf' }],
+				next_cursor: null
+			}),
+			'POST /api/v1/templates/preview': () => ({
+				used: [],
+				rendered: '2026-11-25',
+				read: '2026-11-25',
+				missing: null,
+				error: null,
+				values: null
+			}),
+			'PATCH /api/v1/fields/f1': () => FIELDS[0],
+			'PATCH /api/v1/fields/f4': () => due,
+			...more
+		});
+	}
+
+	async function edit(name: string) {
+		render(WithDialogs, { component: FieldsPanel });
+		await userEvent.click(await screen.findByRole('button', { name: m.master_edit({ name }) }));
+		return screen.getByRole('dialog');
+	}
+
+	it('creates one with its template, shown with the newest document of its types', async () => {
+		serveTemplates(FIELDS, { 'POST /api/v1/fields': () => json(due, 201) });
+		render(WithDialogs, { component: FieldsPanel });
+		masterDataDialogs.open('fields');
+		await userEvent.type(await screen.findByLabelText(m.field_name()), 'Zahlbar bis');
+		await userEvent.click(screen.getByRole('radio', { name: new RegExp(m.field_def_template()) }));
+		// The description is for the model only: a template field has none to give.
+		expect(screen.queryByLabelText(m.field_def_description())).toBeNull();
+		const save = screen.getByRole('button', { name: m.save() }) as HTMLButtonElement;
+		expect(save.disabled).toBe(true);
+		const input = await screen.findByLabelText(m.field_def_template_label());
+		await userEvent.click(input);
+		await userEvent.paste(TEMPLATE);
+		expect(
+			await screen.findByText(m.template_preview({ title: 'Rechnung Stadtwerke' }), {
+				exact: false
+			})
+		).toBeTruthy();
+		await userEvent.click(save);
+		expect(await sent('POST', '/api/v1/fields')?.json()).toMatchObject({
+			name: 'Zahlbar bis',
+			assignment: 'template',
+			template: TEMPLATE
+		});
+		// Not saved yet: the preview asks by the data type.
+		const preview = requests().find((call) => call.url.endsWith('/templates/preview'));
+		expect(await preview?.clone().json()).toMatchObject({ purpose: 'field', data_type: 'text' });
+	});
+
+	it('asks with the figures before a field with values is computed from a template', async () => {
+		serveTemplates(FIELDS, {
+			'POST /api/v1/fields/f1/switch-preview': () => ({
+				documents: 312,
+				checked: 312,
+				changed: 41,
+				emptied: 7,
+				by_person: 3
+			})
+		});
+		const dialog = await edit('Rechnungsnummer');
+		await userEvent.click(
+			within(dialog).getByRole('radio', { name: new RegExp(m.field_def_template()) })
+		);
+		await userEvent.click(await within(dialog).findByLabelText(m.field_def_template_label()));
+		await userEvent.paste('RE-{{ document_date | date: "%Y" }}');
+		await userEvent.click(within(dialog).getByRole('button', { name: m.save() }));
+		const ask = await screen.findByRole('alertdialog', { name: m.field_switch_title() });
+		expect(within(ask).getByText('41')).toBeTruthy();
+		expect(within(ask).getByText(m.field_switch_emptied())).toBeTruthy();
+		expect(within(ask).getByText('3')).toBeTruthy();
+		expect(sent('PATCH', '/api/v1/fields/f1')).toBeUndefined();
+		await userEvent.click(within(ask).getByRole('button', { name: m.field_switch_confirm() }));
+		expect(await sent('PATCH', '/api/v1/fields/f1')?.json()).toMatchObject({
+			assignment: 'template',
+			template: 'RE-{{ document_date | date: "%Y" }}'
+		});
+		await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	it('lets an admin compute it anew on every document of its types, and leads to the jobs', async () => {
+		const success = vi.spyOn(toast, 'success').mockImplementation(() => '');
+		serveTemplates(undefined, {
+			'POST /api/v1/fields/f4/recompute': () => json({ documents: 340 }, 202)
+		});
+		const dialog = await edit('Zahlbar bis');
+		expect(await within(dialog).findByText(m.field_recompute_line({ count: 340 }))).toBeTruthy();
+		await userEvent.click(within(dialog).getByRole('button', { name: m.field_recompute() }));
+		const ask = await screen.findByRole('alertdialog', {
+			name: m.field_recompute_title({ name: 'Zahlbar bis' })
+		});
+		await userEvent.click(within(ask).getByRole('button', { name: m.field_recompute_confirm() }));
+		await vi.waitFor(() => expect(sent('POST', '/api/v1/fields/f4/recompute')).toBeTruthy());
+		await vi.waitFor(() => expect(success).toHaveBeenCalled());
+		const [said, options] = success.mock.calls[0];
+		expect(said).toBe(m.field_recompute_started({ name: 'Zahlbar bis', count: 340 }));
+		(options as unknown as { action: { onClick: () => void } }).action.onClick();
+		expect(vi.mocked(goto)).toHaveBeenCalledWith('/ui/system?tab=jobs');
+		success.mockRestore();
+	});
+
+	it('keeps the values of a template field that becomes one read, and says so', async () => {
+		serveTemplates();
+		const dialog = await edit('Zahlbar bis');
+		// Changing the template hides "Alle neu berechnen": it computes with the saved one.
+		await within(dialog).findByText(m.field_recompute_line({ count: 340 }));
+		await userEvent.click(
+			within(dialog).getByRole('radio', { name: new RegExp(m.field_def_auto()) })
+		);
+		expect(within(dialog).getByText(m.field_left_template({ count: 312 }))).toBeTruthy();
+		expect(within(dialog).queryByRole('button', { name: m.field_recompute() })).toBeNull();
+		await userEvent.click(within(dialog).getByRole('button', { name: m.save() }));
+		const body = await sent('PATCH', '/api/v1/fields/f4')?.json();
+		expect(body).toMatchObject({ assignment: 'auto' });
+		expect(body).not.toHaveProperty('template');
+		expect(sent('POST', '/api/v1/fields/f4/switch-preview')).toBeUndefined();
+	});
+
+	it('says in its row that Lekto computes it', async () => {
+		serveTemplates();
+		render(WithDialogs, { component: FieldsPanel });
+		const row = (await screen.findByText('Zahlbar bis')).closest('li')!;
+		expect(within(row).getByText(m.field_def_template_short(), { exact: false })).toBeTruthy();
+	});
+
+	it('says how many values go with a template field deleted', async () => {
+		serveTemplates();
+		const dialog = await edit('Zahlbar bis');
+		await userEvent.click(
+			within(dialog).getByRole('button', { name: m.master_delete({ name: 'Zahlbar bis' }) })
+		);
+		const ask = await screen.findByRole('alertdialog');
+		expect(within(ask).getByText(m.field_delete_computed({ count: 312 }))).toBeTruthy();
 	});
 });

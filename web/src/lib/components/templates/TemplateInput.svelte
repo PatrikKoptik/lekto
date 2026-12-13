@@ -2,6 +2,8 @@
 	import Braces from '@lucide/svelte/icons/braces';
 	import { api } from '#lib/api/client.ts';
 	import { unwrap } from '#lib/api/call.ts';
+	import type { components } from '#lib/api/schema.ts';
+	import { fieldText } from '#lib/card-fields.ts';
 	import CodeEditor from '#lib/components/templates/CodeEditor.svelte';
 	import TemplateEditor from '#lib/components/templates/TemplateEditor.svelte';
 	import { latest } from '#lib/latest.ts';
@@ -17,6 +19,8 @@
 	} from '#lib/templates/values.ts';
 	import IconButton from '#lib/components/IconButton.svelte';
 
+	type Preview = components['schemas']['TemplatePreviewOut'];
+
 	// A template (Liquid) of a rule or a title pattern in a small field: coloured, with completion
 	// after `{{`, `{%` and `|`, red with the reason when the server finds it invalid, and a button
 	// to the template editor. `documentType`: undefined for a rule (every field), null for a type
@@ -25,7 +29,9 @@
 	// already (a rule's lookup); without them they are fetched once. `target`: the field a rule's
 	// action sets with the template, or the template field it computes (one not saved yet has no
 	// id); what it renders is read as that field's type has it. A template field's sees other
-	// documents too (`types`: for `related.<key>`; `documentTypes`: the reference's types).
+	// documents too (`types`: for `related.<key>`; `documentTypes`: the reference's types). With
+	// `example` a line under it shows what the template gives with the newest document of the
+	// types.
 	let {
 		id,
 		value = $bindable(''),
@@ -39,7 +45,8 @@
 		steps = [],
 		target = null,
 		types = [],
-		documentTypes = null
+		documentTypes = null,
+		example = false
 	}: {
 		id: string;
 		value?: string;
@@ -62,10 +69,15 @@
 		types?: readonly TypeKey[];
 		/** A template field's: the types whose documents the reference is chosen from first. */
 		documentTypes?: readonly string[] | null;
+		/** Show under it what the template gives with the newest document of the types. */
+		example?: boolean;
 	} = $props();
 
 	let loaded = $state<FieldDefinition[]>([]);
 	let error = $state<string | null>(null);
+	// With `example`: the newest document of the types, and what the template gives with it.
+	let reference = $state<{ id: string; title: string } | null>(null);
+	let shown = $state<Preview | null>(null);
 	let editing = $state(false);
 
 	const fields = $derived(given ?? loaded);
@@ -92,6 +104,32 @@
 		};
 	});
 
+	// With `example`: the newest document of the types (else of any), once they are known.
+	$effect(() => {
+		if (!example) return;
+		const kinds = documentTypes?.length ? [...documentTypes] : documentType ? [documentType] : [];
+		let current = true;
+		const newest = async (types: string[]) =>
+			(
+				await unwrap(
+					api.GET('/api/v1/documents', {
+						params: { query: { limit: 1, document_type_id: types.length ? types : undefined } }
+					})
+				)
+			).items[0];
+		void (async () => {
+			try {
+				const found = (kinds.length ? await newest(kinds) : undefined) ?? (await newest([]));
+				if (current) reference = found ? { id: found.id, title: found.title } : null;
+			} catch {
+				if (current) reference = null;
+			}
+		})();
+		return () => {
+			current = false;
+		};
+	});
+
 	// The server's check, a moment after typing stops; the answer to an older template is
 	// dropped once a newer one is asked about.
 	const checked = latest();
@@ -99,9 +137,11 @@
 		const template = value.trim();
 		const kind = documentType ?? null;
 		const field = target;
+		const document = example ? (reference?.id ?? null) : null;
 		const current = checked();
 		if (!template) {
 			error = null;
+			shown = null;
 			return;
 		}
 		const timer = setTimeout(() => {
@@ -111,12 +151,14 @@
 						template,
 						document_type_id: kind,
 						purpose,
-						...targetParams(field)
+						...targetParams(field),
+						...(document ? { document_id: document } : {})
 					}
 				})
 			).then(
 				(found) => {
 					if (!current()) return;
+					shown = document ? found : null;
 					// Text that uses no value is read at once: one its field cannot take is refused.
 					error =
 						previewError(found) ??
@@ -125,7 +167,9 @@
 							: null);
 				},
 				() => {
-					if (current()) error = null;
+					if (!current()) return;
+					error = null;
+					shown = null;
 				}
 			);
 		}, 400);
@@ -155,6 +199,21 @@
 	<p class="text-sm text-destructive" class:hidden={!error} aria-live="polite">
 		{error ?? ''}
 	</p>
+	{#if example && reference && shown && !error}
+		<!-- What it gives with the newest document of the types: as the field reads it. -->
+		<p class="text-sm break-words text-muted-foreground">
+			{#if shown.missing}
+				{m.template_missing({ title: reference.title, value: shown.missing })}
+			{:else if shown.rendered !== null && shown.rendered !== undefined}
+				{m.template_preview({ title: reference.title })}
+				<span class="font-medium text-foreground">
+					{target && shown.read !== null && shown.read !== undefined
+						? fieldText(shown.read, target)
+						: shown.rendered}
+				</span>
+			{/if}
+		</p>
+	{/if}
 </div>
 
 <TemplateEditor
