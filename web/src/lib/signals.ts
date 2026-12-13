@@ -207,8 +207,6 @@ const LABEL_TEXTS: Record<string, (inputs: { label: string }) => string> = {
 	unknown: m.log_label_unknown
 };
 
-/** The label the model gave for each value the fields node read, and whether the value stands
- * by it; only recorded, without a colour. None for checks without one. */
 /** What Lekto computed for template fields: why, then each field with its value, or why it is
  * empty. */
 function computedRows(entry: LogEntry, lookup: Lookup | null): SummaryRow[] {
@@ -238,6 +236,8 @@ function computedRows(entry: LogEntry, lookup: Lookup | null): SummaryRow[] {
 	];
 }
 
+/** The label the model gave for each value the fields node read, and whether the value stands
+ * by it; only recorded, without a colour. None for checks without one. */
 function labels(output: Json, lookup: Lookup | null): SummaryRow[] {
 	return list(output.fields)
 		.map(object)
