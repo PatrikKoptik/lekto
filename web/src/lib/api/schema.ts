@@ -856,6 +856,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	'/api/v1/fields/{id}/computed': {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * What Lekto computed for a template field
+		 * @description The latest 20 values Lekto computed for a field from its template, on documents within the caller's reach, each document once: the value, when and why. Read from the documents' logs (`fields:template` entries).
+		 */
+		get: operations['computed_values_api_v1_fields__id__computed_get'];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	'/api/v1/fields/{id}/recompute': {
 		parameters: {
 			query?: never;
@@ -4603,6 +4623,13 @@ export interface components {
 		Capability:
 			'identifies_contact' | 'names_target' | 'links_documents' | 'dates_document' | 'of_person';
 		/**
+		 * Cause
+		 * @description Why Lekto computed a document's template fields, in its log (`pipeline.TEMPLATE_FIELDS`,
+		 *     `computed_entry`).
+		 * @enum {string}
+		 */
+		Cause: 'intake' | 'change' | 'update' | 'follow' | 'template' | 'recompute' | 'space';
+		/**
 		 * Channel
 		 * @description How a document came in (its intake channel).
 		 * @enum {string}
@@ -4748,6 +4775,62 @@ export interface components {
 			 * @description Amount fields of the document with the GiroCode's amount as their value.
 			 */
 			fields: string[];
+		};
+		/**
+		 * ComputedSourceOut
+		 * @description The document whose change a computation followed.
+		 */
+		ComputedSourceOut: {
+			/**
+			 * Document Id
+			 * Format: uuid
+			 */
+			document_id: string;
+			/** Title */
+			title: string;
+		};
+		/**
+		 * ComputedValueOut
+		 * @description A value Lekto computed for a template field: the latest on its document.
+		 */
+		ComputedValueOut: {
+			/**
+			 * Document Id
+			 * Format: uuid
+			 */
+			document_id: string;
+			/** Title */
+			title: string;
+			/** Document Date */
+			document_date: string | null;
+			/**
+			 * Value
+			 * @description What Lekto wrote; none: the field became empty.
+			 */
+			value:
+				| (
+						| string
+						| boolean
+						| components['schemas']['MoneyValue']
+						| components['schemas']['PeriodValue']
+				  )
+				| null;
+			/**
+			 * Computed At
+			 * Format: date-time
+			 */
+			computed_at: string;
+			/** @description Why: `intake` while the document was processed; `change` a person changed it (`changed`); `update` it changed otherwise (moved, restored, by a rule applied on request or an action on many documents); `follow` a document it reads changed (`source`); `template` the field's template was saved; `recompute` an admin computed the field anew; `space` the members of a space changed. */
+			cause: components['schemas']['Cause'];
+			/**
+			 * Changed
+			 * @description With `change`: what the person changed: `title`, `contact`, `document_type`, `topic`, `tags`, `document_date`, a field as `field:<id>`.
+			 */
+			changed: string[];
+			/** @description With `follow`: the document whose change it followed, if the caller may read it. */
+			source: components['schemas']['ComputedSourceOut'] | null;
+			/** @description Why an empty one is empty: its template misses a value (`template_field_missing`) or failed (`template_field_failed`). */
+			empty: components['schemas']['ReasonOut'] | null;
 		};
 		/**
 		 * ConditionField
@@ -6067,6 +6150,12 @@ export interface components {
 			 */
 			document_count?: number | null;
 			/**
+			 * Key
+			 * @description The type in the templates of template fields (`related.<key>`, `related_list.<key>`): made from its name as a field's key is.
+			 * @example entgeltbescheinigung
+			 */
+			key: string;
+			/**
 			 * Description
 			 * @example Entgeltbescheinigung
 			 */
@@ -6765,6 +6854,14 @@ export interface components {
 			 * @description `space` only: the users the document names (by an identifier, their birth date or as the model's recipient) who would not see it where the check leads: the suggestion, the space it moves to, or the one it lies in. A warning, it changes no outcome; ids only.
 			 */
 			unseen_by?: string[];
+		};
+		/** FieldComputedOut */
+		FieldComputedOut: {
+			/**
+			 * Latest
+			 * @description The latest 20 values on documents within the caller's reach, newest first, each document once.
+			 */
+			latest: components['schemas']['ComputedValueOut'][];
 		};
 		/**
 		 * FieldCreate
@@ -14000,7 +14097,7 @@ export interface components {
 			error_reason?: components['schemas']['ReasonOut'] | null;
 			/**
 			 * Values
-			 * @description The document's values as a template writes them, by path (`contact`, `field.la_brutto`): each one it has, whatever the template. None without a document.
+			 * @description The document's values as a template writes them, by path (`contact`, `field.la_brutto`): each one it has, whatever the template; with `purpose` `field` also those of the documents a template field sees (`series.previous.title`, `related.rechnung.field.betrag`). None without a document.
 			 * @example {
 			 *       "contact": "Stadtwerke",
 			 *       "field.la_brutto": "3.650,00 EUR"
@@ -21908,6 +22005,96 @@ export interface operations {
 				};
 				content: {
 					'application/json': components['schemas']['FieldValuesOut'];
+				};
+			};
+			/** @description Unauthorized */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Unauthorized",
+					 *       "status": 401,
+					 *       "detail": "authentication is required"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Not Found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Not Found",
+					 *       "status": 404,
+					 *       "detail": "document 01999d5e-8a7f-7c1e-b6a3-2f4d5e6f7a8b not found"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Unprocessable Content */
+			422: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Unprocessable Content",
+					 *       "status": 422,
+					 *       "detail": "from_node: Input should be 'ocr', 'parse', ..."
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+			/** @description Internal Server Error */
+			500: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "type": "about:blank",
+					 *       "title": "Internal Server Error",
+					 *       "status": 500,
+					 *       "detail": "an unexpected error occurred"
+					 *     }
+					 */
+					'application/problem+json': components['schemas']['Problem'];
+				};
+			};
+		};
+	};
+	computed_values_api_v1_fields__id__computed_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Successful Response */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					'application/json': components['schemas']['FieldComputedOut'];
 				};
 			};
 			/** @description Unauthorized */

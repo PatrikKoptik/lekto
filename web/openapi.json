@@ -7677,6 +7677,113 @@
         ]
       }
     },
+    "/api/v1/fields/{id}/computed": {
+      "get": {
+        "tags": [
+          "master data"
+        ],
+        "summary": "What Lekto computed for a template field",
+        "description": "The latest 20 values Lekto computed for a field from its template, on documents within the caller's reach, each document once: the value, when and why. Read from the documents' logs (`fields:template` entries).",
+        "operationId": "computed_values_api_v1_fields__id__computed_get",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldComputedOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unauthorized",
+                  "status": 401,
+                  "detail": "authentication is required"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Not Found",
+                  "status": 404,
+                  "detail": "document 01999d5e-8a7f-7c1e-b6a3-2f4d5e6f7a8b not found"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Unprocessable Content",
+                  "status": 422,
+                  "detail": "from_node: Input should be 'ocr', 'parse', ..."
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "type": "about:blank",
+                  "title": "Internal Server Error",
+                  "status": 500,
+                  "detail": "an unexpected error occurred"
+                }
+              }
+            }
+          }
+        },
+        "x-right": "documents:read",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ]
+      }
+    },
     "/api/v1/fields/{id}/recompute": {
       "post": {
         "tags": [
@@ -34484,6 +34591,20 @@
         "title": "Capability",
         "description": "What a kind does; the services ask the catalog for the kinds with one\n(`registry.kinds_with`), never for a kind by its name."
       },
+      "Cause": {
+        "type": "string",
+        "enum": [
+          "intake",
+          "change",
+          "update",
+          "follow",
+          "template",
+          "recompute",
+          "space"
+        ],
+        "title": "Cause",
+        "description": "Why Lekto computed a document's template fields, in its log (`pipeline.TEMPLATE_FIELDS`,\n`computed_entry`)."
+      },
       "Channel": {
         "type": "string",
         "enum": [
@@ -34743,6 +34864,130 @@
         ],
         "title": "CodeOut",
         "description": "A code once for its format and text, however often the pages show it."
+      },
+      "ComputedSourceOut": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "title"
+        ],
+        "title": "ComputedSourceOut",
+        "description": "The document whose change a computation followed."
+      },
+      "ComputedValueOut": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "document_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Date"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MoneyValue"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PeriodValue"
+                  }
+                ],
+                "description": "By data type: text, choice and link: string; number: decimal as string; date: `YYYY-MM-DD`; boolean: true/false; amount: `{amount, currency}`; period: `{start, end}` as `YYYY-MM-DD`, both days included."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "What Lekto wrote; none: the field became empty."
+          },
+          "computed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Computed At"
+          },
+          "cause": {
+            "$ref": "#/components/schemas/Cause",
+            "description": "Why: `intake` while the document was processed; `change` a person changed it (`changed`); `update` it changed otherwise (moved, restored, by a rule applied on request or an action on many documents); `follow` a document it reads changed (`source`); `template` the field's template was saved; `recompute` an admin computed the field anew; `space` the members of a space changed."
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Changed",
+            "description": "With `change`: what the person changed: `title`, `contact`, `document_type`, `topic`, `tags`, `document_date`, a field as `field:<id>`."
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputedSourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `follow`: the document whose change it followed, if the caller may read it."
+          },
+          "empty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasonOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why an empty one is empty: its template misses a value (`template_field_missing`) or failed (`template_field_failed`)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "title",
+          "document_date",
+          "value",
+          "computed_at",
+          "cause",
+          "changed",
+          "source",
+          "empty"
+        ],
+        "title": "ComputedValueOut",
+        "description": "A value Lekto computed for a template field: the latest on its document."
       },
       "ConditionField": {
         "type": "string",
@@ -37355,6 +37600,14 @@
             "title": "Document Count",
             "description": "With `document_counts`: how many documents within the caller's reach (with `all_users`, every document) have it; for a field, a value for it."
           },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "The type in the templates of template fields (`related.<key>`, `related_list.<key>`): made from its name as a field's key is.",
+            "examples": [
+              "entgeltbescheinigung"
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -37418,6 +37671,7 @@
           "id",
           "name",
           "created_at",
+          "key",
           "description",
           "title_pattern",
           "group_ids",
@@ -38686,6 +38940,23 @@
             "suggestion": "01999d5e-3333-7c1e-b6a3-2f4d5e6f7a8b"
           }
         ]
+      },
+      "FieldComputedOut": {
+        "properties": {
+          "latest": {
+            "items": {
+              "$ref": "#/components/schemas/ComputedValueOut"
+            },
+            "type": "array",
+            "title": "Latest",
+            "description": "The latest 20 values on documents within the caller's reach, newest first, each document once."
+          }
+        },
+        "type": "object",
+        "required": [
+          "latest"
+        ],
+        "title": "FieldComputedOut"
       },
       "FieldCreate": {
         "properties": {
@@ -53385,7 +53656,7 @@
               }
             ],
             "title": "Values",
-            "description": "The document's values as a template writes them, by path (`contact`, `field.la_brutto`): each one it has, whatever the template. None without a document.",
+            "description": "The document's values as a template writes them, by path (`contact`, `field.la_brutto`): each one it has, whatever the template; with `purpose` `field` also those of the documents a template field sees (`series.previous.title`, `related.rechnung.field.betrag`). None without a document.",
             "examples": [
               {
                 "contact": "Stadtwerke",

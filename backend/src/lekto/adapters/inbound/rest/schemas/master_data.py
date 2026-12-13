@@ -1,6 +1,7 @@
 """Contacts, document types, tags and fields. Why it is built so:
 `.knowledge/architecture/lekto-reasons-rest-schemas.md`."""
 
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
@@ -9,7 +10,13 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from lekto.adapters.inbound.rest.paths import logo_url
 from lekto.adapters.inbound.rest.schemas.common import Name, NameIn, each_once
-from lekto.adapters.inbound.schemas import FieldJson, MoneyValue, PeriodValue, RequestBody
+from lekto.adapters.inbound.schemas import (
+    FieldJson,
+    MoneyValue,
+    PeriodValue,
+    ReasonOut,
+    RequestBody,
+)
 from lekto.core.domain.appearance import MAX_ICON, ContactLogo, LogoSource, PaletteColor
 from lekto.core.domain.fields import (
     MAX_CHOICES,
@@ -18,6 +25,7 @@ from lekto.core.domain.fields import (
     MAX_TYPE_FIELDS,
     FieldDefinition,
     FieldType,
+    template_key,
 )
 from lekto.core.domain.first_runs import Verdict
 from lekto.core.domain.identifiers import (
@@ -40,10 +48,16 @@ from lekto.core.domain.master_data import (
     TagScope,
 )
 from lekto.core.domain.tag_tree import TagTree
+from lekto.core.domain.template_fields import Cause
 from lekto.core.domain.validation import MAX_NAME, MAX_REFERENCES
 from lekto.core.ports.images import LOGO_SIZE
 from lekto.core.services.automation import FieldValue, FieldValues
-from lekto.core.services.template_fields import MAX_PREVIEW, SwitchPreview
+from lekto.core.services.template_fields import (
+    COMPUTED_SHOWN,
+    MAX_PREVIEW,
+    ComputedValue,
+    SwitchPreview,
+)
 
 
 class MasterDataOut(BaseModel):
@@ -464,6 +478,11 @@ class DocumentTypePatch(RequestBody):
 
 
 class DocumentTypeOut(MasterDataOut):
+    key: str = Field(
+        description="The type in the templates of template fields (`related.<key>`, "
+        "`related_list.<key>`): made from its name as a field's key is.",
+        examples=["entgeltbescheinigung"],
+    )
     description: str | None = Field(examples=["Entgeltbescheinigung"])
     title_pattern: str | None = Field(examples=["Lohn {{ document_date | date: '%Y-%m' }}"])
     group_ids: list[UUID] = Field(description="The document type groups it is in.")
@@ -478,6 +497,7 @@ class DocumentTypeOut(MasterDataOut):
         return cls(
             id=item.id,
             name=item.name,
+            key=template_key(item.name),
             description=item.description,
             title_pattern=item.title_pattern,
             group_ids=sorted(item.group_ids),
@@ -936,6 +956,72 @@ class FieldValuesOut(BaseModel):
             counts=dict(values.counts),
             latest=[FieldValueOut.of(value) for value in values.latest],
         )
+
+
+class ComputedSourceOut(BaseModel):
+    """The document whose change a computation followed."""
+
+    document_id: UUID
+    title: str
+
+
+class ComputedValueOut(BaseModel):
+    """A value Lekto computed for a template field: the latest on its document."""
+
+    document_id: UUID
+    title: str
+    document_date: date | None
+    value: FieldJson | None = Field(description="What Lekto wrote; none: the field became empty.")
+    computed_at: datetime
+    cause: Cause = Field(
+        description=(
+            "Why: `intake` while the document was processed; `change` a person changed it "
+            "(`changed`); `update` it changed otherwise (moved, restored, by a rule applied on "
+            "request or an action on many documents); `follow` a document it reads changed "
+            "(`source`); `template` the field's template was saved; `recompute` an admin "
+            "computed the field anew; `space` the members of a space changed."
+        )
+    )
+    changed: list[str] = Field(
+        description="With `change`: what the person changed: `title`, `contact`, "
+        "`document_type`, `topic`, `tags`, `document_date`, a field as `field:<id>`."
+    )
+    source: ComputedSourceOut | None = Field(
+        description="With `follow`: the document whose change it followed, if the caller may "
+        "read it."
+    )
+    empty: ReasonOut | None = Field(
+        description="Why an empty one is empty: its template misses a value "
+        "(`template_field_missing`) or failed (`template_field_failed`)."
+    )
+
+    @classmethod
+    def of(cls, item: ComputedValue) -> ComputedValueOut:
+        document, source = item.document, item.source
+        return cls(
+            document_id=document.id,
+            title=document.title,
+            document_date=document.document_date,
+            value=_json(item.value),
+            computed_at=item.at,
+            cause=item.cause,
+            changed=list(item.changed),
+            source=None
+            if source is None
+            else ComputedSourceOut(document_id=source.id, title=source.title),
+            empty=None if item.empty is None else ReasonOut.of(item.empty),
+        )
+
+
+class FieldComputedOut(BaseModel):
+    latest: list[ComputedValueOut] = Field(
+        description=f"The latest {COMPUTED_SHOWN} values on documents within the caller's "
+        "reach, newest first, each document once."
+    )
+
+    @classmethod
+    def of(cls, items: Sequence[ComputedValue]) -> FieldComputedOut:
+        return cls(latest=[ComputedValueOut.of(item) for item in items])
 
 
 _FIELD_JSON: TypeAdapter[str | bool | MoneyValue | PeriodValue] = TypeAdapter(FieldJson)

@@ -7,7 +7,7 @@ from typing import Any
 
 from lekto.adapters.inbound.rest import PREFIX
 from tests.api import auth
-from tests.unit.adapters.rest.support import Api, post, upload
+from tests.unit.adapters.rest.support import Api, post, unique_pdf, upload
 
 DOUBLE = "{{ field.brutto | times: 2 }}"
 
@@ -134,3 +134,64 @@ async def test_a_template_field_s_template_is_previewed_with_what_it_sees(api: A
     rule = {"template": "{{ series.previous.title }}", "document_id": document}
     response = await api.client.post(f"{PREFIX}/templates/preview", json=rule, headers=o)
     assert response.json()["error_reason"]["code"] == "template_unknown_value"
+
+
+async def test_what_lekto_computed_and_what_a_template_sees_of_other_documents(
+    api: Api,
+) -> None:
+    admin, owner = await api.admin(), await api.user()
+    a, o = auth(admin), auth(owner)
+    invoice = await post(api, "/document-types", {"name": "Rechnung"}, a)
+    assert invoice["key"] == "rechnung"
+    contact = await post(api, "/contacts", {"name": "Stadtwerke"}, a)
+    gross = await post(
+        api, "/fields", {"name": "Brutto", "data_type": "number", "assignment": "manual"}, a
+    )
+    double = await post(
+        api,
+        "/fields",
+        {"name": "Doppelt", "data_type": "number", "assignment": "template", "template": DOUBLE},
+        a,
+    )
+    first = await upload(api, o, content=unique_pdf("first"))
+    second = await upload(api, o, content=unique_pdf("second"))
+    for document, day, value in ((first, "2026-10-01", "3"), (second, "2026-11-01", "4")):
+        changed = await api.client.patch(
+            f"{PREFIX}/documents/{document}",
+            json={
+                "contact_id": contact["id"],
+                "document_type_id": invoice["id"],
+                "document_date": day,
+                "fields": {gross["id"]: value},
+            },
+            headers=o,
+        )
+        assert changed.status_code == 200, changed.text
+    related = await api.client.post(
+        f"{PREFIX}/documents/{second}/relations", json={"document_id": first}, headers=o
+    )
+    assert related.status_code in (200, 201), related.text
+    title = (await api.client.get(f"{PREFIX}/documents/{first}", headers=o)).json()["title"]
+
+    # The preview of a template field's template shows the document before and the related ones.
+    body = {"template": DOUBLE, "purpose": "field", "document_id": second}
+    shown = (await api.client.post(f"{PREFIX}/templates/preview", json=body, headers=o)).json()
+    values = shown["values"]
+    assert values["series.previous.title"] == title
+    assert values["series.previous.field.brutto"] == "3"
+    assert values["related.rechnung.title"] == title
+    assert not [path for path in values if path.startswith("related_list")]
+
+    # What Lekto computed, the newest first, with why.
+    response = await api.client.get(f"{PREFIX}/fields/{double['id']}/computed", headers=o)
+    assert response.status_code == 200, response.text
+    latest = response.json()["latest"]
+    assert [(item["document_id"], item["value"], item["cause"]) for item in latest] == [
+        (second, "8.0", "change"),
+        (first, "6.0", "change"),
+    ]
+    assert f"field:{gross['id']}" in latest[0]["changed"]
+    assert (latest[0]["source"], latest[0]["empty"]) == (None, None)
+    stranger = auth(await api.user())
+    hidden = await api.client.get(f"{PREFIX}/fields/{double['id']}/computed", headers=stranger)
+    assert hidden.json() == {"latest": []}

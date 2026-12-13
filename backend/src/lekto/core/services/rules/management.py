@@ -62,7 +62,13 @@ from lekto.core.domain.rules import (
     check_fields,
     is_template,
 )
-from lekto.core.domain.template_fields import reads, type_keys, unknown_reads
+from lekto.core.domain.template_fields import (
+    every_other,
+    other_paths,
+    reads,
+    type_keys,
+    unknown_reads,
+)
 from lekto.core.domain.templates import (
     FIELD,
     NAMES,
@@ -282,9 +288,14 @@ class RuleService:
             type_names = {item.id: item.name for item in await uow.document_types.list_all()}
             if values is not None and found is not None and template_field:
                 definitions = {item.id: item for item in fields}
-                values |= await other_documents(
-                    uow, found, [reads(template, self._paths(template))], definitions
+                # Every other document it may read, for the values shown with it.
+                every = every_other(type_keys(type_names).values())
+                others = await other_documents(
+                    uow, found, [reads(template, self._paths(template)), every], definitions
                 )
+                values |= others
+                assert written is not None
+                written |= self._rendered(other_paths(others), values)
         try:
             used = self._templates.check(template)
         except ValidationError as invalid:
@@ -343,8 +354,14 @@ class RuleService:
 
     def _written(self, values: Mapping[str, TemplateValue]) -> dict[str, str]:
         """Each of a document's values as a template writes it."""
+        return self._rendered(writing_templates(values), values)
+
+    def _rendered(
+        self, templates: Mapping[str, str], values: Mapping[str, TemplateValue]
+    ) -> dict[str, str]:
+        """Each of `templates` (by path) rendered with `values`, those that write something."""
         written: dict[str, str] = {}
-        for path, template in writing_templates(values).items():
+        for path, template in templates.items():
             try:
                 written[path] = self._templates.render(template, values)
             except MissingValueError, ValidationError:

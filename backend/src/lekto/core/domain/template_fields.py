@@ -73,6 +73,33 @@ class Reads:
         return self.series or bool(self.types)
 
 
+def other_paths(values: Mapping[str, TemplateValue]) -> dict[str, str]:
+    """For each value of other documents among `values` (`series.previous.title`,
+    `related.rechnung.field.betrag`), the template that writes it; a list joined. Not
+    `related_list`: a list of documents no template writes as a whole."""
+    found: dict[str, str] = {}
+
+    def walk(prefix: str, value: TemplateValue) -> None:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                walk(f"{prefix}.{key}", item)
+        elif isinstance(value, Sequence) and not isinstance(value, str):
+            found[prefix] = f"{{{{ {prefix} | join: ', ' }}}}"
+        else:
+            found[prefix] = f"{{{{ {prefix} }}}}"
+
+    for name in (SERIES, RELATED):
+        if name in values:
+            walk(name, values[name])
+    return found
+
+
+def every_other(type_keys: Collection[str]) -> Reads:
+    """What a template reading every other document would read: the series and the related
+    documents of each type (`type_keys`), for a preview that shows them all."""
+    return Reads(own=frozenset(), types=frozenset(type_keys), keys=frozenset(), series=True)
+
+
 def reads(template: str, paths: Iterable[str]) -> Reads:
     """What `template` reads, from the paths it uses (`TemplateRenderer.check`)."""
     own: set[str] = set()

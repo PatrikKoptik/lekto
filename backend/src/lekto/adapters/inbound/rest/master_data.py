@@ -26,6 +26,7 @@ from lekto.adapters.inbound.rest.schemas.master_data import (
     DocumentTypeOut,
     DocumentTypePatch,
     FieldAssignmentsIn,
+    FieldComputedOut,
     FieldCreate,
     FieldOut,
     FieldPatch,
@@ -53,6 +54,7 @@ from lekto.core.ports.repository import CountBy
 from lekto.core.services.automation import VALUES_DAYS, VALUES_SHOWN
 from lekto.core.services.logos import LOGO_MAX_SIZE, LOGO_TYPE
 from lekto.core.services.master_data import MasterDataService
+from lekto.core.services.template_fields import COMPUTED_SHOWN
 
 MASTER_DATA_AREA = area(TokenRight.MASTER_DATA_READ, TokenRight.MASTER_DATA_WRITE)
 
@@ -665,6 +667,22 @@ async def get_field(id: UUID, user: CurrentUser, context: Context) -> FieldOut:
 )
 async def field_values(id: UUID, user: CurrentUser, context: Context) -> FieldValuesOut:
     return FieldValuesOut.of(await context.automation.field_values(user, FieldId(id)))
+
+
+@fields.get(
+    "/{id}/computed",
+    openapi_extra=right(TokenRight.DOCUMENTS_READ),
+    summary="What Lekto computed for a template field",
+    description=(
+        f"The latest {COMPUTED_SHOWN} values Lekto computed for a field from its template, on "
+        "documents within the caller's reach, each document once: the value, when and why. "
+        "Read from the documents' logs (`fields:template` entries)."
+    ),
+    response_model=FieldComputedOut,
+    responses=problem_responses(401, 404, 422),
+)
+async def computed_values(id: UUID, user: CurrentUser, context: Context) -> FieldComputedOut:
+    return FieldComputedOut.of(await context.template_fields.computed_values(user, FieldId(id)))
 
 
 @fields.patch(
