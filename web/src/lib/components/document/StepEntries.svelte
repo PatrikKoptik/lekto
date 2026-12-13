@@ -12,6 +12,7 @@
 	import type { Lookup } from '#lib/masterdata.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { labelled, reasonsText } from '#lib/reasons.ts';
+	import { lastOf } from '#lib/runs.ts';
 	import { separationOf } from '#lib/separation.ts';
 	import { object, person } from '#lib/signals.ts';
 	import { drawsDetails, drawsFacts } from '#lib/step-details.ts';
@@ -83,7 +84,7 @@
 	{:else}
 		{#each step.done.entries as entry, index (`${entry.run}-${index}`)}
 			{@const usage = usageOf(entry.output)}
-			{@const settled = overruled(entry, index === step.done.entries.length - 1)}
+			{@const settled = overruled(entry, entry === lastOf(step.done.entries))}
 			{@const actor = actorOf(entry)}
 			{@const separation = entry.node === 'separate' ? separationOf(entry.output) : null}
 			<div class="flex flex-col gap-1.5 text-sm" data-run={entry.run}>

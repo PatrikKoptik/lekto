@@ -39,7 +39,8 @@ export function runNumbers(entries: readonly LogEntry[], current: number): numbe
 
 /**
  * The nodes a past run started again: those that ran in it, and every node after one of them
- * (they were reset, whether or not they got to run).
+ * (they were reset, whether or not they got to run). An entry written beside a node's run
+ * (`beside`) does not run it.
  */
 export function startedAgain(
 	entries: readonly LogEntry[],
@@ -47,7 +48,8 @@ export function startedAgain(
 	run: number
 ): Set<Node> {
 	const again = new Set<Node>();
-	for (const node of new Set(entries.filter((entry) => entry.run === run).map((e) => e.node))) {
+	const ran = entries.filter((entry) => entry.run === run && !beside(entry));
+	for (const node of new Set(ran.map((entry) => entry.node))) {
 		again.add(node);
 		for (const after of descendants(graph, node)) again.add(after);
 	}
@@ -122,9 +124,10 @@ export interface RunSpan {
 	finished: string;
 }
 
-/** When a run began and when its last entry ended, by its entries; null without any. */
+/** When a run began and when its last entry ended, by its entries; null without any. An entry
+ * written beside it later (`beside`: Lekto computed template fields days after) does not count. */
 export function runSpan(entries: readonly LogEntry[], run: number): RunSpan | null {
-	const own = entries.filter((entry) => entry.run === run);
+	const own = entries.filter((entry) => entry.run === run && !beside(entry));
 	if (own.length === 0) return null;
 	const starts = own.map((entry) => new Date(entry.started_at).getTime());
 	const ends = own.map((entry) => new Date(entry.started_at).getTime() + entry.duration_ms);

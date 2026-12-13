@@ -35,7 +35,7 @@
 		type Node
 	} from '#lib/pipeline.ts';
 	import { changesOf, headlineOf } from '#lib/run-summary.ts';
-	import { glance, lastOf, runNumbers, runTokens, startedAgain } from '#lib/runs.ts';
+	import { beside, glance, lastOf, runNumbers, runTokens, startedAgain } from '#lib/runs.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { decidedBy, matrixOf, verdictOf } from '#lib/signal-matrix.ts';
 	import { list, object } from '#lib/signals.ts';
@@ -362,6 +362,8 @@
 	/** What the language model was asked for an entry: its own node's call in its run, or the
 	 * model's call it worked with (the latest of `signal_llm` up to its run). */
 	function exchangeOf(entry: LogEntry): Asked | undefined {
+		// What Lekto computed for template fields asked no model.
+		if (beside(entry)) return undefined;
 		const own = (MODEL_NODES as readonly Node[]).includes(entry.node)
 			? exchanges[entry.node]?.find((exchange) => exchange.run === entry.run)
 			: undefined;

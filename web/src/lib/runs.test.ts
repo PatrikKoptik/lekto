@@ -67,6 +67,13 @@ describe('startedAgain', () => {
 		// Run 1 started everything; filing waited for the review.
 		expect(startedAgain(LOG, GRAPH, 1).has('file')).toBe(true);
 	});
+
+	it('starts nothing again for template fields computed beside the steps', () => {
+		const computed = entry('fields', 3, 'ok', '2026-10-15T08:00:00Z', {
+			model_version: 'fields:template'
+		});
+		expect(startedAgain([...LOG, computed], GRAPH, 3).size).toBe(0);
+	});
 });
 
 describe('nodeRun', () => {
@@ -138,6 +145,14 @@ describe('runSpan', () => {
 			finished: '2026-10-14T08:50:13.000Z'
 		});
 		expect(runSpan(LOG, 3)).toBeNull();
+	});
+
+	it('leaves out template fields computed beside the steps', () => {
+		const computed = entry('fields', 1, 'ok', '2026-10-15T08:00:00Z', {
+			model_version: 'fields:template'
+		});
+		expect(runSpan([...LOG, computed], 1)?.finished).toBe('2026-10-14T08:50:13.000Z');
+		expect(runSpan([computed], 1)).toBeNull();
 	});
 });
 
