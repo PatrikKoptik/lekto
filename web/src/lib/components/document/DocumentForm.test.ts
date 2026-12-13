@@ -10,6 +10,7 @@ import type { Mark, Review } from '#lib/document-view.ts';
 import type { Item } from '#lib/masterdata-api.ts';
 import { masterDataDialogs } from '#lib/masterdata-dialog.svelte.ts';
 import type { Lookup } from '#lib/masterdata.svelte.ts';
+import { formatDate } from '#lib/i18n.ts';
 import { m } from '#lib/paraglide/messages.js';
 import { session } from '#lib/session.svelte.ts';
 import { choose, selectedValue } from '#lib/testing/select.ts';
@@ -17,6 +18,7 @@ import { toast } from 'svelte-sonner';
 import { beforeNavigate, goto } from '$app/navigation';
 import DocumentForm from './DocumentForm.svelte';
 import { fieldOf, lookupOf, tagOf } from '#lib/testing/master-data.ts';
+import { logEntry } from '#lib/testing/pipeline.ts';
 
 type Document = components['schemas']['DocumentDetails'];
 
@@ -224,6 +226,60 @@ describe('DocumentForm', () => {
 			.getAllByRole('textbox')
 			.map((input) => input.id);
 		expect(labels).toEqual([`field-${NUMBER}`, 'field-f-amount']);
+	});
+
+	it('locks a field Lekto computes, and shows from what when it is clicked', async () => {
+		const DUE = '0199a6c4-0000-7000-8000-0000000000f9';
+		const due = fieldOf({
+			id: DUE,
+			name: 'Zahlbar bis',
+			key: 'zahlbar_bis',
+			data_type: 'date',
+			document_type_ids: [INVOICE],
+			assignment: 'template',
+			template: "{{ document_date | shift: '14 days' }}",
+			description: 'Wann zu zahlen ist'
+		});
+		signIn('admin', { id: OWNER });
+		serve({
+			'POST /api/v1/templates/preview': () => ({
+				used: ['document_date'],
+				rendered: '2026-03-26',
+				read: '2026-03-26',
+				missing: null,
+				error: null,
+				values: { document_date: '12.03.2026' }
+			}),
+			'GET /api/v1/documents/doc-1/log': () => [
+				logEntry('fields', 1, {
+					model_version: 'fields:template',
+					input: { cause: 'change', changed: ['document_date'] },
+					output: { values: { [`field:${DUE}`]: '2026-03-26' } },
+					started_at: '2026-12-12T09:14:00Z'
+				})
+			]
+		});
+		const document = {
+			...documentOf('completed', 'green'),
+			fields: { [NUMBER]: 'R-2026-03-1182', [DUE]: '2026-03-26' }
+		};
+		render(
+			DocumentForm,
+			props({ document, lookup: { ...lookup, fields: [...lookup.fields, due] } })
+		);
+		// No input to type in, no description for the model: the value, locked, marked.
+		const locked = screen.getByRole('button', { name: /Zahlbar bis/ });
+		expect(locked.textContent).toContain(formatDate('2026-03-26'));
+		expect(screen.getByText(m.field_computed())).toBeTruthy();
+		expect(screen.queryByText('Wann zu zahlen ist')).toBeNull();
+		await userEvent.click(locked);
+		await waitFor(() => expect(popovers()).toHaveLength(1));
+		const info = popovers()[0] as HTMLElement;
+		expect(await within(info).findByText('12.03.2026')).toBeTruthy();
+		const when = m.computed_cause_change({ what: m.field_date() });
+		expect(await within(info).findByText(when, { exact: false })).toBeTruthy();
+		await userEvent.click(within(info).getByText(m.field_def_edit()));
+		expect(masterDataDialogs.request).toMatchObject({ kind: 'fields', item: DUE });
 	});
 
 	it('links from the contact to the facts of the document, when there are any', () => {

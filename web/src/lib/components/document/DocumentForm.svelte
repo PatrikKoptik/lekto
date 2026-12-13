@@ -26,6 +26,7 @@
 	import SearchSelect, { type SearchOption } from '#lib/components/SearchSelect.svelte';
 	import GroupChips from '#lib/components/GroupChips.svelte';
 	import FieldValueInput from '#lib/components/FieldValueInput.svelte';
+	import ComputedField from '#lib/components/document/ComputedField.svelte';
 	import ChangeDialog from '#lib/components/ChangeDialog.svelte';
 	import ChangePreview from '#lib/components/document/ChangePreview.svelte';
 	import TagPicker from '#lib/components/TagPicker.svelte';
@@ -459,7 +460,9 @@
 				const field = lookup.fields.find((entry) => entry.id === id);
 				// Extracted again for the new type: not sent. A field set by hand is never
 				// extracted: what the owner entered is sent.
-				if (typeChanged && field?.assignment !== 'manual') delete fields[id];
+				// A template field is Lekto's: never sent.
+				if (field?.assignment === 'template') delete fields[id];
+				else if (typeChanged && field?.assignment !== 'manual') delete fields[id];
 				else if (field) fields[id] = toApi(field.data_type, values[id]);
 			} else if (check.field === 'contact') changes.contact_id = contact || null;
 			else if (check.field === 'topic') changes.topic_id = topic || null;
@@ -998,6 +1001,7 @@
 
 		{#snippet fieldShell(field: FieldDefinition)}
 			{@const key = `field:${field.id}`}
+			{@const computed = field.assignment === 'template'}
 			<FieldShell
 				{key}
 				label={field.name}
@@ -1009,19 +1013,31 @@
 				active={focused === key || pinned === key}
 				required={required(field)}
 				byHand={field.assignment === 'manual'}
-				hint={field.description}
+				{computed}
+				hint={computed ? null : field.description}
 				{field}
 				onfocus={focus}
 				onjump={jump}
 			>
-				<FieldValueInput
-					{field}
-					bind:value={values[field.id]}
-					id="field-{field.id}"
-					disabled={!editable}
-					error={fieldErrors[`field:${field.id}`]}
-					onunreadable={(cannotRead) => (unreadable[field.id] = cannotRead)}
-				/>
+				{#if computed}
+					<!-- Lekto computes it: locked, a click shows from what. -->
+					<ComputedField
+						{field}
+						documentId={document.id}
+						value={document.fields[field.id]}
+						id="field-{field.id}"
+						{lookup}
+					/>
+				{:else}
+					<FieldValueInput
+						{field}
+						bind:value={values[field.id]}
+						id="field-{field.id}"
+						disabled={!editable}
+						error={fieldErrors[`field:${field.id}`]}
+						onunreadable={(cannotRead) => (unreadable[field.id] = cannotRead)}
+					/>
+				{/if}
 			</FieldShell>
 		{/snippet}
 

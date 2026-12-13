@@ -249,6 +249,7 @@ the building blocks.
 | `document/DocumentForm`       | The metadata of a document in its groups                             | [Fields](DESIGN.md#fields)                                                         |
 | `document/FieldGroup`         | A group of fields on a card of its own                               | [Fields](DESIGN.md#fields)                                                         |
 | `document/FieldShell`         | One field with what backs it, or what waits for a decision           | [What the signals propose](DESIGN.md#what-the-signals-propose)                     |
+| `document/ComputedField`      | A template field in the form: locked, a click shows from what        | [Computed fields](DESIGN.md#computed-fields)                                       |
 | `document/CandidateList`      | The values the signals proposed for an open field                    | [What the signals propose](DESIGN.md#what-the-signals-propose)                     |
 | `document/CandidateSources`   | What each signal said about a value, as chips                        | [What the signals propose](DESIGN.md#what-the-signals-propose)                     |
 | `document/SourceChip`         | Where a quote stands; a click shows the passage                      | [Chips](DESIGN.md#chips)                                                           |
@@ -308,6 +309,8 @@ the building blocks.
 | `FieldsPanel`          | The field definitions in their order                                    | [Master data tabs](DESIGN.md#master-data-tabs)               |
 | `FieldDialog`          | Add or change a field definition                                        | [Master data tabs](DESIGN.md#master-data-tabs)               |
 | `FieldValuesTab`       | The tab "Werte" of a field's editor                                     | [Master data tabs](DESIGN.md#master-data-tabs)               |
+| `ComputedValuesTab`    | The tab "Werte" of a template field's editor: what Lekto computed       | [Master data tabs](DESIGN.md#master-data-tabs)               |
+| `ComputedBadge`        | The mark "berechnet" of a field Lekto computes                          | [Computed fields](DESIGN.md#computed-fields)                 |
 | `VerdictBar`           | What people made of a field's read values, as one bar                   | [Master data tabs](DESIGN.md#master-data-tabs)               |
 | `TagsPanel`            | Every kind of tag in one place                                          | [Master data tabs](DESIGN.md#master-data-tabs)               |
 | `IdentifiersPanel`     | The tab "Kennungen": identifiers no person has                          | [Master data tabs](DESIGN.md#master-data-tabs)               |
